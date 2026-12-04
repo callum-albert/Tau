@@ -43,8 +43,9 @@ struct SidebarView: View {
             .padding(.top, 10)
             .padding(.horizontal, 12)
 
-            // Brand Header (DeepSeek Harness style)
-            HStack(spacing: 8) {
+            // Brand Header (centered)
+            HStack {
+                Spacer()
                 Text("Tau")
                     .font(.system(size: 18, weight: .bold, design: .rounded))
                     .foregroundStyle(TauTheme.Colors.primaryText)
