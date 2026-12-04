@@ -170,13 +170,6 @@ struct MainCanvasView: View {
                     Text("探索未至之境")
                         .font(.system(size: 28, weight: .semibold))
                         .foregroundStyle(TauTheme.Colors.primaryText)
-                    Text("pi v\(store.piVersion)")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(TauTheme.Colors.badgeText)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3)
-                        .background(TauTheme.Colors.badgeBackground)
-                        .clipShape(Capsule())
                 }
 
                 ComposerView(store: store, showInlineSelectors: true, maxWidth: min(chatMaxWidth, 820))

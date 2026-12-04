@@ -48,13 +48,6 @@ struct SidebarView: View {
                 Text("Tau")
                     .font(.system(size: 18, weight: .bold, design: .rounded))
                     .foregroundStyle(TauTheme.Colors.primaryText)
-                Text("PI")
-                    .font(.system(size: 9.5, weight: .heavy))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(TauTheme.Colors.primaryText)
-                    .foregroundStyle(TauTheme.Colors.canvasBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
                 Spacer()
             }
             .padding(.horizontal, 16)
