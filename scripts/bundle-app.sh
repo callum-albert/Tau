@@ -51,6 +51,12 @@ mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/Tau"
 chmod +x "$APP_DIR/Contents/MacOS/Tau"
 
+echo "==> Generating AppIcon.icns..."
+ICONSET_DIR="$CACHE_DIR/Tau.iconset"
+rm -rf "$ICONSET_DIR"
+swift "$ROOT_DIR/scripts/generate-icon.swift" "$ICONSET_DIR"
+iconutil -c icns "$ICONSET_DIR" -o "$APP_DIR/Contents/Resources/AppIcon.icns"
+
 echo "==> Embedding standalone Pi runtime into Tau.app/Contents/Resources/pi..."
 tar -xzf "$PI_ARCHIVE" -C "$APP_DIR/Contents/Resources"
 
@@ -63,6 +69,8 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
     <string>zh_CN</string>
     <key>CFBundleExecutable</key>
     <string>Tau</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.callum.tau</string>
     <key>CFBundleInfoDictionaryVersion</key>
