@@ -137,9 +137,11 @@ struct SettingsView: View {
                 }
             }
             .frame(maxWidth: 760, alignment: .leading)
-            .padding(28)
+            .padding(24)
             .frame(maxWidth: .infinity, alignment: .center)
         }
+        .frame(width: 680, height: 560)
+        .background(TauTheme.Colors.canvasBackground)
         .onAppear {
             let snap = ExtensionManager.shared.loadSettings()
             compactionEnabled = snap.compactionEnabled

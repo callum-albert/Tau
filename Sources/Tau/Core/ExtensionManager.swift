@@ -135,7 +135,7 @@ final class ExtensionManager {
         skillPaths = snap.skillPaths
 
         var exts: [DiscoveredExtension] = []
-        scanExtensions(in: extensionsDirURL, label: "全局 (~/.pi/agent/extensions)", into: &exts)
+        scanExtensions(in: extensionsDirURL, label: "全局 (Tau)", into: &exts)
         let projectExtDir = URL(fileURLWithPath: workspacePath).appendingPathComponent(".pi/extensions", isDirectory: true)
         scanExtensions(in: projectExtDir, label: "工作区 (.pi/extensions)", into: &exts)
         for p in extensionPaths {
@@ -145,8 +145,7 @@ final class ExtensionManager {
         discoveredExtensions = exts
 
         var skills: [DiscoveredSkill] = []
-        scanSkills(in: skillsDirURL, label: "~/.pi/agent/skills", into: &skills)
-        scanSkills(in: agentsSkillsDirURL, label: "~/.agents/skills", into: &skills)
+        scanSkills(in: skillsDirURL, label: "Tau Skills", into: &skills)
         let projectSkillsDir = URL(fileURLWithPath: workspacePath).appendingPathComponent(".pi/skills", isDirectory: true)
         scanSkills(in: projectSkillsDir, label: "工作区 (.pi/skills)", into: &skills)
         discoveredSkills = skills
@@ -240,6 +239,7 @@ final class ExtensionManager {
 
         do {
             let exe = try PiRuntimeManager.shared.ensureRuntimeExecutable()
+            let agentDirPath = PiRuntimeManager.shared.agentDirectory.path
             let output = try await Task.detached(priority: .userInitiated) {
                 let proc = Process()
                 proc.executableURL = exe
@@ -248,6 +248,7 @@ final class ExtensionManager {
                 let extraPaths = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
                 let currentPath = env["PATH"] ?? ""
                 env["PATH"] = (extraPaths + [currentPath]).joined(separator: ":")
+                env["PI_CODING_AGENT_DIR"] = agentDirPath
                 proc.environment = env
 
                 let pipe = Pipe()

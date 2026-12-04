@@ -71,6 +71,7 @@ final class PiRPCClient: @unchecked Sendable {
             }
         env["PATH"] = merged.joined(separator: ":")
         env["TERM"] = "dumb"
+        env["PI_CODING_AGENT_DIR"] = agentDirectory.path
         proc.environment = env
 
         let stdinPipe = Pipe()

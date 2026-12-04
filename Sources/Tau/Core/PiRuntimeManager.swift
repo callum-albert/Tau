@@ -16,7 +16,8 @@ final class PiRuntimeManager {
             ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
         self.appSupportDirectory = baseSupport.appendingPathComponent("Tau", isDirectory: true)
         self.runtimeDirectory = appSupportDirectory.appendingPathComponent("pi-runtime", isDirectory: true)
-        self.agentDirectory = fm.homeDirectoryForCurrentUser.appendingPathComponent(".pi/agent", isDirectory: true)
+        // Isolated Tau agent directory (does not share sessions/state with local ~/.pi/agent CLI)
+        self.agentDirectory = appSupportDirectory.appendingPathComponent("agent", isDirectory: true)
     }
 
     var managedPiExecutable: URL {

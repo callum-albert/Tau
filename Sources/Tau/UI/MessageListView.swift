@@ -29,13 +29,26 @@ struct MessageListView: View {
                     }
 
                     Color.clear
-                        .frame(height: 1)
+                        .frame(height: 16)
                         .id("bottom-anchor")
                 }
                 .frame(maxWidth: TauTheme.Layout.messageMaxWidth, alignment: .leading)
                 .padding(.horizontal, 28)
-                .padding(.vertical, 20)
+                .padding(.top, 16)
+                .padding(.bottom, 8)
                 .frame(maxWidth: .infinity, alignment: .center)
+            }
+            .overlay(alignment: .bottom) {
+                LinearGradient(
+                    colors: [
+                        TauTheme.Colors.canvasBackground.opacity(0),
+                        TauTheme.Colors.canvasBackground
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 22)
+                .allowsHitTesting(false)
             }
             .onChange(of: messages.count) { _, _ in
                 withAnimation(.easeOut(duration: 0.18)) {

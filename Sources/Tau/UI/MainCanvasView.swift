@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MainCanvasView: View {
     @Bindable var store: TauStore
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -14,7 +15,7 @@ struct MainCanvasView: View {
                 case .extensions:
                     ExtensionsSkillsView(store: store)
                 case .settings:
-                    SettingsView(store: store)
+                    chatBody
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -131,6 +132,18 @@ struct MainCanvasView: View {
                 .buttonStyle(.plain)
                 .help("开启后不保存会话记录 (--no-session)")
             }
+
+            Button {
+                openSettings()
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("设置 (⌘,)")
         }
         .frame(height: 44)
         .padding(.horizontal, 16)
@@ -174,8 +187,8 @@ struct MainCanvasView: View {
 
                 ComposerView(store: store, showInlineSelectors: false)
                     .padding(.horizontal, 28)
-                    .padding(.bottom, 18)
-                    .padding(.top, 6)
+                    .padding(.bottom, 14)
+                    .padding(.top, 2)
             }
         }
     }

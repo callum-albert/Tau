@@ -93,15 +93,7 @@ struct SidebarView: View {
                     icon: "puzzlepiece.extension",
                     isSelected: store.destination == .extensions
                 ) {
-                    store.destination = .extensions
-                }
-
-                SidebarNavButton(
-                    title: "设置",
-                    icon: "gearshape",
-                    isSelected: store.destination == .settings
-                ) {
-                    store.destination = .settings
+                    store.destination = (store.destination == .extensions) ? .chat : .extensions
                 }
             }
             .padding(.horizontal, 10)
@@ -188,30 +180,9 @@ struct SidebarView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
             }
-
-            Divider()
-
-            // Footer Status
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(store.isConnected ? TauTheme.Colors.success : TauTheme.Colors.warning)
-                    .frame(width: 7, height: 7)
-                Text("pi v\(store.piVersion)")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if let model = store.state.model {
-                    Text(model.id)
-                        .font(.system(size: 11))
-                        .foregroundStyle(TauTheme.Colors.tertiaryText)
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
         }
         .frame(width: TauTheme.Layout.sidebarWidth)
-        .background(TauTheme.Colors.sidebarBackground)
+        .background(SidebarVisualEffectBackground())
     }
 
     private func pickWorkspaceFolder() {
@@ -381,5 +352,21 @@ struct TauLogoMark: View {
                 .foregroundStyle(.white)
                 .offset(y: -0.5)
         }
+    }
+}
+
+/// Native macOS sidebar vibrancy / translucent glass effect per Apple AppKit guidelines.
+struct SidebarVisualEffectBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = .sidebar
+        nsView.blendingMode = .behindWindow
     }
 }

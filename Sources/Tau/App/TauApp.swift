@@ -24,19 +24,23 @@ struct TauApp: App {
                 }
                 .keyboardShortcut("n", modifiers: .command)
             }
-            CommandMenu("会话") {
+            CommandMenu("视图") {
                 Button("切换侧边栏") {
                     withAnimation(.easeInOut(duration: 0.18)) {
                         store.isSidebarVisible.toggle()
                     }
                 }
-                .keyboardShortcut("s", modifiers: [.command, .control])
+                .keyboardShortcut("s", modifiers: .command)
 
                 Button("停止生成") {
                     store.abortRun()
                 }
                 .keyboardShortcut(.escape, modifiers: [])
             }
+        }
+
+        Settings {
+            SettingsView(store: store)
         }
     }
 }

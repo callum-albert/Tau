@@ -6,7 +6,7 @@ struct ComposerView: View {
     @Bindable var store: TauStore
     var showInlineSelectors: Bool = false
 
-    @State private var showSlashCommands = false
+    @State private var textHeight: CGFloat = 24
 
     private var canSend: Bool {
         !store.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !store.pendingAttachments.isEmpty
@@ -29,7 +29,7 @@ struct ComposerView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             // Extension above-editor widgets
             if !store.aboveEditorWidgets.isEmpty {
                 WidgetStackView(widgets: store.aboveEditorWidgets)
@@ -53,19 +53,9 @@ struct ComposerView: View {
                     .foregroundStyle(TauTheme.Colors.danger)
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .padding(.vertical, 5)
                 .background(TauTheme.Colors.subtleSurface)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
-
-            // Inline selectors (DeepSeek Harness style above empty-state composer)
-            if showInlineSelectors {
-                HStack(spacing: 14) {
-                    WorkspacePickerButton(store: store)
-                    ModelAndThinkingPickerButton(store: store)
-                    Spacer()
-                }
-                .padding(.horizontal, 4)
             }
 
             // Slash command autocomplete popover
@@ -109,8 +99,8 @@ struct ComposerView: View {
                 .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
             }
 
-            // Main composer card
-            VStack(alignment: .leading, spacing: 8) {
+            // Compact Image-3 style composer card
+            VStack(alignment: .leading, spacing: 6) {
                 // Image attachments preview strip
                 if !store.pendingAttachments.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -121,14 +111,14 @@ struct ComposerView: View {
                                         Image(nsImage: img)
                                             .resizable()
                                             .aspectRatio(contentMode: .fill)
-                                            .frame(width: 56, height: 56)
+                                            .frame(width: 48, height: 48)
                                             .clipShape(RoundedRectangle(cornerRadius: 8))
                                     }
                                     Button {
                                         store.pendingAttachments.removeAll { $0.id == att.id }
                                     } label: {
                                         Image(systemName: "xmark.circle.fill")
-                                            .font(.system(size: 14))
+                                            .font(.system(size: 13))
                                             .foregroundStyle(.white, Color.black.opacity(0.65))
                                     }
                                     .buttonStyle(.plain)
@@ -136,14 +126,15 @@ struct ComposerView: View {
                                 }
                             }
                         }
-                        .padding(.top, 4)
+                        .padding(.top, 2)
                     }
                 }
 
-                // Native multi-line text input
+                // Dynamic-height native multi-line text input (starts compact at 1 line)
                 NativePromptTextView(
                     text: $store.composerText,
-                    placeholder: "选择一个工作区或输入指令开始... (输入 / 查看扩展命令)",
+                    calculatedHeight: $textHeight,
+                    placeholder: "发消息或输入指令，/ 调用扩展命令",
                     onSubmit: {
                         if canSend {
                             store.sendPrompt()
@@ -159,51 +150,37 @@ struct ComposerView: View {
                         store.pendingAttachments.append(att)
                     }
                 )
-                .frame(minHeight: 42, maxHeight: 180)
+                .frame(height: min(max(textHeight, 24), 128))
 
-                // Bottom toolbar inside composer
-                HStack(spacing: 10) {
+                // Bottom toolbar inside composer (Image-3 layout)
+                HStack(spacing: 8) {
                     Button {
                         pickImageAttachment()
                     } label: {
                         Image(systemName: "plus")
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(.secondary)
-                            .frame(width: 28, height: 28)
+                            .frame(width: 26, height: 26)
                             .background(TauTheme.Colors.subtleSurface)
                             .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .help("添加图片附件")
 
-                    if !showInlineSelectors {
-                        ModelAndThinkingPickerButton(store: store)
-                    }
-
-                    if !store.statusEntries.isEmpty {
-                        ForEach(store.statusEntries.keys.sorted(), id: \.self) { key in
-                            if let val = store.statusEntries[key] {
-                                Text(val)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(TauTheme.Colors.subtleSurface)
-                                    .clipShape(Capsule())
-                            }
-                        }
-                    }
+                    WorkspacePickerButton(store: store)
 
                     Spacer()
+
+                    ModelAndThinkingPickerButton(store: store)
 
                     if store.state.isStreaming && !canSend {
                         Button {
                             store.abortRun()
                         } label: {
                             Image(systemName: "stop.fill")
-                                .font(.system(size: 11))
+                                .font(.system(size: 10.5))
                                 .foregroundStyle(.white)
-                                .frame(width: 30, height: 30)
+                                .frame(width: 28, height: 28)
                                 .background(TauTheme.Colors.danger)
                                 .clipShape(Circle())
                         }
@@ -214,9 +191,9 @@ struct ComposerView: View {
                             store.sendPrompt()
                         } label: {
                             Image(systemName: "arrow.up")
-                                .font(.system(size: 13, weight: .bold))
+                                .font(.system(size: 12.5, weight: .bold))
                                 .foregroundStyle(.white)
-                                .frame(width: 30, height: 30)
+                                .frame(width: 28, height: 28)
                                 .background(canSend ? TauTheme.Colors.accent : TauTheme.Colors.sendDisabled)
                                 .clipShape(Circle())
                         }
@@ -226,15 +203,38 @@ struct ComposerView: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
             .background(TauTheme.Colors.cardBackground)
-            .clipShape(RoundedRectangle(cornerRadius: TauTheme.Layout.cornerRadiusLarge))
+            .clipShape(RoundedRectangle(cornerRadius: 16))
             .overlay(
-                RoundedRectangle(cornerRadius: TauTheme.Layout.cornerRadiusLarge)
+                RoundedRectangle(cornerRadius: 16)
                     .stroke(TauTheme.Colors.border, lineWidth: 1)
             )
-            .shadow(color: .black.opacity(0.04), radius: 10, y: 3)
+            .shadow(color: .black.opacity(0.05), radius: 10, y: 3)
+
+            // Subtle bottom status / metrics bar (Image-3 footer)
+            if !store.statusEntries.isEmpty || lastUsage != nil {
+                HStack(spacing: 14) {
+                    if let usage = lastUsage, usage.totalTokens > 0 {
+                        Label("\(usage.totalTokens) tokens", systemImage: "gauge.with.dots.needle.33percent")
+                        if usage.cacheRead > 0 {
+                            Label("缓存 \(usage.cacheRead)", systemImage: "cylinder.split.1x2")
+                        }
+                        if usage.totalCost > 0 {
+                            Label(String(format: "$%.4f", usage.totalCost), systemImage: "creditcard")
+                        }
+                    }
+                    ForEach(store.statusEntries.keys.sorted(), id: \.self) { key in
+                        if let val = store.statusEntries[key] {
+                            Text(val)
+                        }
+                    }
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(TauTheme.Colors.tertiaryText)
+                .frame(maxWidth: .infinity, alignment: .center)
+            }
 
             // Extension below-editor widgets
             if !store.belowEditorWidgets.isEmpty {
@@ -242,6 +242,10 @@ struct ComposerView: View {
             }
         }
         .frame(maxWidth: TauTheme.Layout.composerMaxWidth)
+    }
+
+    private var lastUsage: PiUsage? {
+        store.messages.last(where: { $0.role == .assistant && $0.usage != nil })?.usage
     }
 
     private func pickImageAttachment() {
@@ -307,18 +311,19 @@ struct WorkspacePickerButton: View {
                 Label("选择本地文件夹...", systemImage: "folder.badge.plus")
             }
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Image(systemName: "folder")
-                    .font(.system(size: 12))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
                 Text(workspaceName.isEmpty ? "选择工作区" : workspaceName)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(TauTheme.Colors.primaryText)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 10))
+                    .font(.system(size: 9))
                     .foregroundStyle(.secondary)
             }
-            .foregroundStyle(TauTheme.Colors.primaryText)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
             .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
@@ -331,6 +336,11 @@ struct ModelAndThinkingPickerButton: View {
 
     var modelLabel: String {
         store.state.model?.name ?? store.state.model?.id ?? "选择模型"
+    }
+
+    var thinkingLabel: String {
+        let lvl = store.state.thinkingLevel
+        return lvl.prefix(1).uppercased() + lvl.dropFirst()
     }
 
     var body: some View {
@@ -351,13 +361,13 @@ struct ModelAndThinkingPickerButton: View {
                     }
                 }
             }
-            Section("思考深度") {
+            Section("思考强度") {
                 ForEach(store.availableThinkingLevels, id: \.self) { level in
                     Button {
                         store.selectThinkingLevel(level)
                     } label: {
                         HStack {
-                            Text(level)
+                            Text(level.prefix(1).uppercased() + level.dropFirst())
                             if level == store.state.thinkingLevel {
                                 Image(systemName: "checkmark")
                             }
@@ -373,25 +383,22 @@ struct ModelAndThinkingPickerButton: View {
             }
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: "cpu")
-                    .font(.system(size: 11.5))
                 Text(modelLabel)
                     .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(TauTheme.Colors.primaryText)
                     .lineLimit(1)
                 if store.state.thinkingLevel != "off" {
-                    Text("· \(store.state.thinkingLevel)")
-                        .font(.system(size: 11))
+                    Text(thinkingLabel)
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 9.5))
+                    .font(.system(size: 9))
                     .foregroundStyle(.secondary)
             }
-            .foregroundStyle(TauTheme.Colors.primaryText)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(TauTheme.Colors.subtleSurface.opacity(0.65))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
@@ -422,10 +429,11 @@ private struct WidgetStackView: View {
     }
 }
 
-// MARK: - Native NSTextView Wrapper for crisp Enter/Shift+Enter & Paste
+// MARK: - Native NSTextView Wrapper with Dynamic Height
 
 struct NativePromptTextView: NSViewRepresentable {
     @Binding var text: String
+    @Binding var calculatedHeight: CGFloat
     var placeholder: String
     var onSubmit: () -> Void
     var onPasteImage: (Data, String) -> Void
@@ -448,7 +456,7 @@ struct NativePromptTextView: NSViewRepresentable {
         textView.placeholderText = placeholder
         textView.isRichText = false
         textView.allowsUndo = true
-        textView.font = .systemFont(ofSize: 14)
+        textView.font = .systemFont(ofSize: 13.5)
         textView.textColor = .labelColor
         textView.backgroundColor = .clear
         textView.drawsBackground = false
@@ -456,9 +464,12 @@ struct NativePromptTextView: NSViewRepresentable {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
-        textView.textContainerInset = NSSize(width: 0, height: 4)
+        textView.textContainerInset = NSSize(width: 0, height: 2)
 
         scrollView.documentView = textView
+        DispatchQueue.main.async {
+            context.coordinator.recalculateHeight(textView)
+        }
         return scrollView
     }
 
@@ -467,11 +478,15 @@ struct NativePromptTextView: NSViewRepresentable {
         if textView.string != text {
             textView.string = text
             textView.needsDisplay = true
+            DispatchQueue.main.async {
+                context.coordinator.recalculateHeight(textView)
+            }
         }
         textView.onSubmit = onSubmit
         textView.onPasteImage = onPasteImage
     }
 
+    @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: NativePromptTextView
         init(_ parent: NativePromptTextView) { self.parent = parent }
@@ -480,6 +495,18 @@ struct NativePromptTextView: NSViewRepresentable {
             guard let textView = notification.object as? NSTextView else { return }
             parent.text = textView.string
             textView.needsDisplay = true
+            recalculateHeight(textView)
+        }
+
+        func recalculateHeight(_ textView: NSTextView) {
+            guard let layoutManager = textView.layoutManager,
+                  let textContainer = textView.textContainer else { return }
+            layoutManager.ensureLayout(for: textContainer)
+            let usedRect = layoutManager.usedRect(for: textContainer)
+            let newHeight = max(24, ceil(usedRect.height + textView.textContainerInset.height * 2 + 4))
+            if abs(parent.calculatedHeight - newHeight) > 1 {
+                parent.calculatedHeight = newHeight
+            }
         }
     }
 }
@@ -493,16 +520,15 @@ private final class TauPromptNSTextView: NSTextView {
         super.draw(dirtyRect)
         if string.isEmpty && !placeholderText.isEmpty {
             let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 14),
+                .font: NSFont.systemFont(ofSize: 13.5),
                 .foregroundColor: NSColor.placeholderTextColor
             ]
-            let rect = NSRect(x: 5, y: textContainerInset.height, width: bounds.width - 10, height: 24)
+            let rect = NSRect(x: 5, y: textContainerInset.height, width: bounds.width - 10, height: 22)
             placeholderText.draw(in: rect, withAttributes: attrs)
         }
     }
 
     override func keyDown(with event: NSEvent) {
-        // Return key (36) or Numpad Enter (76) without Shift/Option/Cmd submits
         if (event.keyCode == 36 || event.keyCode == 76),
            !event.modifierFlags.contains(.shift),
            !event.modifierFlags.contains(.option),
