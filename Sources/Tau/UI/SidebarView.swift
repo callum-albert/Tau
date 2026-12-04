@@ -344,28 +344,37 @@ struct TauLogoMark: View {
     var size: CGFloat = 22
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.24)
-                .fill(Color.white)
-                .frame(width: size, height: size)
-                .overlay(
-                    RoundedRectangle(cornerRadius: size * 0.24)
-                        .stroke(Color.black.opacity(0.08), lineWidth: 0.5)
-                )
-            Text("π")
-                .font(.system(size: size * 0.78, weight: .bold, design: .serif))
-                .foregroundStyle(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.99, green: 0.52, blue: 0.20),
-                            Color(red: 0.30, green: 0.75, blue: 0.48),
-                            Color(red: 0.24, green: 0.53, blue: 0.98)
-                        ],
-                        startPoint: .topTrailing,
-                        endPoint: .bottomLeading
+        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let nsImg = NSImage(contentsOf: iconURL) {
+            Image(nsImage: nsImg)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(width: size * 1.18, height: size * 1.18)
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: size * 0.24)
+                    .fill(Color.white)
+                    .frame(width: size, height: size)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: size * 0.24)
+                            .stroke(Color.black.opacity(0.08), lineWidth: 0.5)
                     )
-                )
-                .offset(y: -0.5)
+                Text("π")
+                    .font(.custom("Georgia-BoldItalic", size: size * 0.72))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.99, green: 0.52, blue: 0.20),
+                                Color(red: 0.30, green: 0.75, blue: 0.48),
+                                Color(red: 0.24, green: 0.53, blue: 0.98)
+                            ],
+                            startPoint: .topTrailing,
+                            endPoint: .bottomLeading
+                        )
+                    )
+                    .offset(y: -0.5)
+            }
         }
     }
 }

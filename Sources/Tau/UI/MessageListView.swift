@@ -10,13 +10,23 @@ struct MessageListView: View {
 
     @State private var userScrolledUp = false
 
+    private var displayEntries: [DisplayEntry] {
+        DisplayEntry.group(messages: messages, globalStreaming: isStreaming)
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
-                    ForEach(messages) { message in
-                        MessageRowView(message: message, fontSize: fontSize)
-                            .id(message.id)
+                    ForEach(displayEntries) { entry in
+                        switch entry {
+                        case .user(let msg):
+                            MessageRowView(message: msg, fontSize: fontSize)
+                                .id(msg.id)
+                        case .assistantRun(let run):
+                            AssistantRunView(run: run, fontSize: fontSize)
+                                .id(run.id)
+                        }
                     }
 
                     if isCompacting {
@@ -80,6 +90,215 @@ struct MessageListView: View {
             case .image: return acc ^ 7
             }
         }
+    }
+}
+
+// MARK: - Grouped Assistant Run (Collapsible Thinking & Tools)
+
+private enum DisplayEntry: Identifiable {
+    case user(ChatMessage)
+    case assistantRun(AssistantRun)
+
+    var id: String {
+        switch self {
+        case .user(let m): return "u-\(m.id)"
+        case .assistantRun(let r): return "r-\(r.id)"
+        }
+    }
+
+    static func group(messages: [ChatMessage], globalStreaming: Bool) -> [DisplayEntry] {
+        var entries: [DisplayEntry] = []
+        var currentAssistantMsgs: [ChatMessage] = []
+
+        func flushAssistantRun(isLast: Bool) {
+            guard !currentAssistantMsgs.isEmpty else { return }
+            let runId = currentAssistantMsgs.first?.id ?? UUID().uuidString
+            let isRunning = isLast && (globalStreaming || currentAssistantMsgs.contains(where: { $0.isStreaming }))
+            entries.append(.assistantRun(AssistantRun(id: runId, messages: currentAssistantMsgs, isRunning: isRunning)))
+            currentAssistantMsgs.removeAll()
+        }
+
+        for msg in messages {
+            if msg.role == .user {
+                flushAssistantRun(isLast: false)
+                entries.append(.user(msg))
+            } else {
+                currentAssistantMsgs.append(msg)
+            }
+        }
+        flushAssistantRun(isLast: true)
+        return entries
+    }
+}
+
+private struct AssistantRun {
+    let id: String
+    let messages: [ChatMessage]
+    let isRunning: Bool
+
+    var processBlocks: [ChatBlock] {
+        var result: [ChatBlock] = []
+        for (mIdx, msg) in messages.enumerated() {
+            let isLastMsg = (mIdx == messages.count - 1)
+            for block in msg.blocks {
+                switch block {
+                case .thinking, .toolCall:
+                    result.append(block)
+                case .text:
+                    // Intermediate text before a tool call stays inside process steps; final message's text renders outside
+                    if !isLastMsg || msg.blocks.contains(where: { if case .toolCall = $0 { return true }; return false }) && isRunning {
+                        result.append(block)
+                    }
+                case .image:
+                    break
+                }
+            }
+        }
+        return result
+    }
+
+    var finalBlocks: [ChatBlock] {
+        guard let last = messages.last else { return [] }
+        return last.blocks.filter { block in
+            switch block {
+            case .text, .image:
+                // Only show outside if it's the final response (or no tool calls follow in this message)
+                return !(isRunning && last.blocks.contains(where: { if case .toolCall = $0 { return true }; return false }))
+            case .thinking, .toolCall:
+                return false
+            }
+        }
+    }
+
+    var toolCount: Int {
+        processBlocks.reduce(0) { acc, b in
+            if case .toolCall = b { return acc + 1 }
+            return acc
+        }
+    }
+
+    var thinkingCount: Int {
+        processBlocks.reduce(0) { acc, b in
+            if case .thinking = b { return acc + 1 }
+            return acc
+        }
+    }
+
+    var errorMessage: String? {
+        messages.last?.errorMessage
+    }
+
+    var lastUsage: PiUsage? {
+        messages.last?.usage
+    }
+}
+
+private struct AssistantRunView: View {
+    let run: AssistantRun
+    let fontSize: CGFloat
+    @State private var isExpanded = false
+
+    private var summaryTitle: String {
+        if run.isRunning {
+            if run.toolCount > 0 {
+                return "正在执行（已调用 \(run.toolCount) 个工具）"
+            }
+            return "正在深度思考..."
+        } else {
+            if run.toolCount > 0 && run.thinkingCount > 0 {
+                return "已思考并调用 \(run.toolCount) 个工具"
+            } else if run.toolCount > 0 {
+                return "已调用 \(run.toolCount) 个工具"
+            } else {
+                return "已深度思考"
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !run.processBlocks.isEmpty || run.isRunning {
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            isExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if run.isRunning {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(TauTheme.Colors.success)
+                            }
+                            Text(summaryTitle)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(TauTheme.Colors.subtleSurface)
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                    }
+                    .buttonStyle(.plain)
+
+                    if isExpanded && !run.processBlocks.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(run.processBlocks) { block in
+                                switch block {
+                                case .thinking(_, let text, let thinkingStreaming):
+                                    ThinkingBlockView(text: text, isStreaming: thinkingStreaming)
+                                case .toolCall(let item):
+                                    ToolCallCardView(item: item)
+                                case .text(_, let text):
+                                    MarkdownBlockView(text: text, fontSize: max(12, fontSize - 1))
+                                case .image:
+                                    EmptyView()
+                                }
+                            }
+                        }
+                        .padding(.leading, 8)
+                    }
+                }
+            }
+
+            ForEach(run.finalBlocks) { block in
+                switch block {
+                case .text(_, let text):
+                    MarkdownBlockView(text: text, fontSize: fontSize)
+                case .image(_, let data, _):
+                    if let nsImage = NSImage(data: data) {
+                        Image(nsImage: nsImage)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: 320, maxHeight: 240)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                default:
+                    EmptyView()
+                }
+            }
+
+            if let err = run.errorMessage, !err.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(TauTheme.Colors.danger)
+                    Text(err)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(TauTheme.Colors.danger)
+                        .textSelection(.enabled)
+                }
+                .padding(10)
+                .background(TauTheme.Colors.danger.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
