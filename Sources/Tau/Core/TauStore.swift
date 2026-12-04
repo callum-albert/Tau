@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import AppKit
 
 enum SidebarDestination: Hashable {
     case chat
@@ -336,6 +337,58 @@ final class TauStore {
         Task {
             try? await Task.sleep(for: .seconds(4))
             toasts.removeAll { $0.id == toast.id }
+        }
+    }
+
+    func attachFilesOrImages(urls: [URL]) {
+        let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "heic", "tiff", "tif", "bmp"]
+        for url in urls {
+            let ext = url.pathExtension.lowercased()
+            if imageExtensions.contains(ext), let rawData = try? Data(contentsOf: url) {
+                let (finalData, mime) = normalizeImageData(rawData, ext: ext)
+                pendingAttachments.append(
+                    PendingImageAttachment(
+                        id: UUID().uuidString,
+                        filename: url.lastPathComponent,
+                        mimeType: mime,
+                        data: finalData
+                    )
+                )
+            } else {
+                let prefix = currentWorkspacePath.hasSuffix("/") ? currentWorkspacePath : currentWorkspacePath + "/"
+                let displayPath = url.path.hasPrefix(prefix)
+                    ? String(url.path.dropFirst(prefix.count))
+                    : url.path
+                let sep = composerText.isEmpty || composerText.hasSuffix(" ") || composerText.hasSuffix("\n") ? "" : " "
+                composerText += "\(sep)@\(displayPath) "
+            }
+        }
+    }
+
+    func attachImageData(_ data: Data, filename: String = "dropped.png") {
+        let (finalData, mime) = normalizeImageData(data, ext: "png")
+        pendingAttachments.append(
+            PendingImageAttachment(
+                id: UUID().uuidString,
+                filename: filename,
+                mimeType: mime,
+                data: finalData
+            )
+        )
+    }
+
+    private func normalizeImageData(_ data: Data, ext: String) -> (Data, String) {
+        switch ext {
+        case "jpg", "jpeg": return (data, "image/jpeg")
+        case "webp": return (data, "image/webp")
+        case "gif": return (data, "image/gif")
+        case "png": return (data, "image/png")
+        default:
+            if let rep = NSBitmapImageRep(data: data),
+               let png = rep.representation(using: .png, properties: [:]) {
+                return (png, "image/png")
+            }
+            return (data, "image/png")
         }
     }
 

@@ -186,6 +186,7 @@ struct SidebarView: View {
         }
         .frame(width: width)
         .background(SidebarVisualEffectBackground())
+        .clipped()
     }
 
     private func pickWorkspaceFolder() {
@@ -351,12 +352,26 @@ struct TauLogoMark: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: size * 0.28)
-                .fill(TauTheme.Colors.accent.gradient)
+            RoundedRectangle(cornerRadius: size * 0.24)
+                .fill(Color.white)
                 .frame(width: size, height: size)
-            Text("τ")
-                .font(.system(size: size * 0.68, weight: .bold, design: .serif))
-                .foregroundStyle(.white)
+                .overlay(
+                    RoundedRectangle(cornerRadius: size * 0.24)
+                        .stroke(Color.black.opacity(0.08), lineWidth: 0.5)
+                )
+            Text("π")
+                .font(.system(size: size * 0.78, weight: .bold, design: .serif))
+                .foregroundStyle(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.99, green: 0.52, blue: 0.20),
+                            Color(red: 0.30, green: 0.75, blue: 0.48),
+                            Color(red: 0.24, green: 0.53, blue: 0.98)
+                        ],
+                        startPoint: .topTrailing,
+                        endPoint: .bottomLeading
+                    )
+                )
                 .offset(y: -0.5)
         }
     }

@@ -101,15 +101,14 @@ private struct ResizableSplitDivider: View {
     @State private var lastTranslation: CGFloat = 0
 
     var body: some View {
-        ZStack {
-            Rectangle()
-                .fill(TauTheme.Colors.border)
-                .frame(width: 1)
-            Rectangle()
-                .fill(Color.clear)
-                .frame(width: 6)
-                .contentShape(Rectangle())
-        }
+        Rectangle()
+            .fill(Color(nsColor: .separatorColor))
+            .frame(width: 1)
+            .overlay(
+                Color.clear
+                    .frame(width: 7)
+                    .contentShape(Rectangle())
+            )
         .onHover { hovering in
             if hovering {
                 NSCursor.resizeLeftRight.push()

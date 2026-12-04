@@ -52,12 +52,12 @@ func renderIcon(pixelSize: Int) -> Data? {
 
     NSColor.white.setFill()
     bgPath.fill()
-    NSColor(calibratedWhite: 0.0, alpha: 0.08).setStroke()
-    bgPath.lineWidth = max(1.0, size * 0.008)
+    NSColor(calibratedWhite: 0.0, alpha: 0.07).setStroke()
+    bgPath.lineWidth = max(1.0, size * 0.006)
     bgPath.stroke()
 
-    // Render colorful gradient 'π' glyph centered on white background
-    let fontSize = bgRect.width * 0.68
+    // Large, crisp colorful 'π' symbol matching Image-2's vibrant palette
+    let fontSize = bgRect.width * 0.80
     let nsFont = NSFont(name: "Georgia-Bold", size: fontSize)
         ?? NSFont.systemFont(ofSize: fontSize, weight: .bold)
     let ctFont = nsFont as CTFont
@@ -72,26 +72,58 @@ func renderIcon(pixelSize: Int) -> Data? {
         let ty = bgRect.midY - bbox.midY
         var transform = CGAffineTransform(translationX: tx, y: ty)
         if let centeredPath = glyphPath.copy(using: &transform) {
+            let cBounds = centeredPath.boundingBox
+
+            // Subtle soft drop shadow beneath the 'π' glyph
+            cgCtx.saveGState()
+            cgCtx.setShadow(
+                offset: CGSize(width: 0, height: -size * 0.014),
+                blur: size * 0.032,
+                color: NSColor(calibratedWhite: 0.0, alpha: 0.14).cgColor
+            )
+            cgCtx.addPath(centeredPath)
+            cgCtx.setFillColor(NSColor.white.cgColor)
+            cgCtx.fillPath()
+            cgCtx.restoreGState()
+
+            // Clip to glyph and paint multi-layered Image-2 gradient (amber-coral top, emerald-teal left, sky-royal blue bottom)
             cgCtx.saveGState()
             cgCtx.addPath(centeredPath)
             cgCtx.clip()
 
             let colorSpace = CGColorSpaceCreateDeviceRGB()
-            let colors = [
-                NSColor(calibratedRed: 0.23, green: 0.51, blue: 0.96, alpha: 1.0).cgColor, // Blue
-                NSColor(calibratedRed: 0.55, green: 0.36, blue: 0.96, alpha: 1.0).cgColor, // Violet
-                NSColor(calibratedRed: 0.93, green: 0.28, blue: 0.60, alpha: 1.0).cgColor  // Coral Pink
+
+            // Base vertical-diagonal gradient: warm orange-red top -> sky/royal blue bottom
+            let baseColors = [
+                NSColor(calibratedRed: 0.99, green: 0.56, blue: 0.18, alpha: 1.0).cgColor, // Amber-Orange
+                NSColor(calibratedRed: 0.94, green: 0.34, blue: 0.28, alpha: 1.0).cgColor, // Coral-Red
+                NSColor(calibratedRed: 0.24, green: 0.53, blue: 0.98, alpha: 1.0).cgColor  // Vivid Blue
             ] as CFArray
-            let locations: [CGFloat] = [0.0, 0.52, 1.0]
-            if let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: locations) {
-                let cBounds = centeredPath.boundingBox
+            if let baseGrad = CGGradient(colorsSpace: colorSpace, colors: baseColors, locations: [0.0, 0.36, 1.0]) {
                 cgCtx.drawLinearGradient(
-                    gradient,
-                    start: CGPoint(x: cBounds.minX, y: cBounds.maxY),
-                    end: CGPoint(x: cBounds.maxX, y: cBounds.minY),
+                    baseGrad,
+                    start: CGPoint(x: cBounds.midX + cBounds.width * 0.15, y: cBounds.maxY),
+                    end: CGPoint(x: cBounds.midX, y: cBounds.minY),
                     options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
                 )
             }
+
+            // Left-side emerald/green-teal glow (matching Image-2 left leg)
+            let greenColors = [
+                NSColor(calibratedRed: 0.30, green: 0.78, blue: 0.45, alpha: 0.90).cgColor,
+                NSColor(calibratedRed: 0.20, green: 0.65, blue: 0.95, alpha: 0.0).cgColor
+            ] as CFArray
+            if let greenGrad = CGGradient(colorsSpace: colorSpace, colors: greenColors, locations: [0.0, 1.0]) {
+                cgCtx.drawRadialGradient(
+                    greenGrad,
+                    startCenter: CGPoint(x: cBounds.minX + cBounds.width * 0.22, y: cBounds.midY + cBounds.height * 0.10),
+                    startRadius: 0,
+                    endCenter: CGPoint(x: cBounds.minX + cBounds.width * 0.22, y: cBounds.midY + cBounds.height * 0.10),
+                    endRadius: cBounds.width * 0.52,
+                    options: []
+                )
+            }
+
             cgCtx.restoreGState()
         }
     }

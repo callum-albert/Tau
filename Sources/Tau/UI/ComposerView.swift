@@ -156,7 +156,7 @@ struct ComposerView: View {
                 // Bottom toolbar inside composer (Image-3 layout)
                 HStack(spacing: 8) {
                     Button {
-                        pickImageAttachment()
+                        pickFilesOrImages()
                     } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 13, weight: .medium))
@@ -166,7 +166,7 @@ struct ComposerView: View {
                             .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .help("添加图片附件")
+                    .help("添加文件或图片")
 
                     WorkspacePickerButton(store: store)
 
@@ -249,28 +249,15 @@ struct ComposerView: View {
         store.messages.last(where: { $0.role == .assistant && $0.usage != nil })?.usage
     }
 
-    private func pickImageAttachment() {
+    private func pickFilesOrImages() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.png, .jpeg, .webP, .gif]
+        panel.allowedContentTypes = []
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.prompt = "添加"
         if panel.runModal() == .OK {
-            for url in panel.urls {
-                if let data = try? Data(contentsOf: url) {
-                    let ext = url.pathExtension.lowercased()
-                    let mime = ext == "jpg" || ext == "jpeg" ? "image/jpeg" :
-                               ext == "webp" ? "image/webp" :
-                               ext == "gif" ? "image/gif" : "image/png"
-                    store.pendingAttachments.append(
-                        PendingImageAttachment(
-                            id: UUID().uuidString,
-                            filename: url.lastPathComponent,
-                            mimeType: mime,
-                            data: data
-                        )
-                    )
-                }
-            }
+            store.attachFilesOrImages(urls: panel.urls)
         }
     }
 }

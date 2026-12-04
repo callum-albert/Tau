@@ -1,9 +1,12 @@
 import SwiftUI
+import UniformTypeIdentifiers
+import AppKit
 
 struct MainCanvasView: View {
     @Bindable var store: TauStore
     @AppStorage("tau.fontSize") private var fontSize: Double = 14
     @AppStorage("tau.chatWidthMode") private var chatWidthMode: String = "standard"
+    @State private var isDropTargeted = false
 
     private var chatMaxWidth: CGFloat {
         switch chatWidthMode {
@@ -30,6 +33,18 @@ struct MainCanvasView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(TauTheme.Colors.canvasBackground)
+            .overlay {
+                if isDropTargeted {
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(TauTheme.Colors.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                        .background(TauTheme.Colors.accent.opacity(0.05))
+                        .padding(10)
+                        .allowsHitTesting(false)
+                }
+            }
+            .onDrop(of: [.fileURL, .image, .png, .tiff], isTargeted: $isDropTargeted) { providers in
+                handleDrop(providers: providers)
+            }
 
             // Toast stack
             if !store.toasts.isEmpty {
@@ -203,5 +218,36 @@ struct MainCanvasView: View {
         case "warning": return TauTheme.Colors.warning
         default: return TauTheme.Colors.accent
         }
+    }
+
+    private func handleDrop(providers: [NSItemProvider]) -> Bool {
+        var handled = false
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                handled = true
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                    let url: URL? = if let data = item as? Data {
+                        URL(dataRepresentation: data, relativeTo: nil)
+                    } else {
+                        item as? URL
+                    }
+                    if let url {
+                        Task { @MainActor in
+                            store.attachFilesOrImages(urls: [url])
+                        }
+                    }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                handled = true
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                    if let data {
+                        Task { @MainActor in
+                            store.attachImageData(data, filename: "screenshot.png")
+                        }
+                    }
+                }
+            }
+        }
+        return handled
     }
 }
