@@ -8,10 +8,10 @@ VERSION="${TAU_VERSION:-1.0.0}"
 ARCH="$(uname -m)"
 if [[ "$ARCH" == "arm64" ]]; then
   PI_ASSET="pi-darwin-arm64.tar.gz"
-  OUT_ZIP="Tau-macos-arm64.zip"
+  OUT_DMG="Tau-macos-arm64.dmg"
 else
   PI_ASSET="pi-darwin-x64.tar.gz"
-  OUT_ZIP="Tau-macos-x64.zip"
+  OUT_DMG="Tau-macos-x64.dmg"
 fi
 
 # Prefer MacOSX26.x SDK when running under CommandLineTools without Xcode.app's SwiftUIMacros
@@ -98,9 +98,14 @@ PLIST
 echo "==> Ad-hoc signing Tau.app..."
 codesign --force --deep --sign - "$APP_DIR"
 
-echo "==> Creating release zip ($OUT_ZIP)..."
-rm -f "$ROOT_DIR/dist/$OUT_ZIP"
-ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$ROOT_DIR/dist/$OUT_ZIP"
+echo "==> Creating release DMG ($OUT_DMG)..."
+DMG_STAGING="$CACHE_DIR/dmg-staging"
+rm -rf "$DMG_STAGING" "$ROOT_DIR/dist/$OUT_DMG"
+mkdir -p "$DMG_STAGING"
+cp -R "$APP_DIR" "$DMG_STAGING/Tau.app"
+ln -s /Applications "$DMG_STAGING/Applications"
+hdiutil create -volname "Tau" -srcfolder "$DMG_STAGING" -ov -format UDZO "$ROOT_DIR/dist/$OUT_DMG" >/dev/null
+rm -rf "$DMG_STAGING"
 
 echo "==> Done!"
-du -sh "$APP_DIR" "$ROOT_DIR/dist/$OUT_ZIP"
+du -sh "$APP_DIR" "$ROOT_DIR/dist/$OUT_DMG"

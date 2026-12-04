@@ -138,9 +138,10 @@ final class UpdaterService {
 
     func downloadAndInstallTauUpdate() async {
         guard let release = latestTauRelease else { return }
-        guard let asset = release.assets.first(where: { $0.name.hasSuffix(".zip") && $0.name.localizedCaseInsensitiveContains("Tau") })
+        guard let asset = release.assets.first(where: { $0.name.hasSuffix(".dmg") })
+                ?? release.assets.first(where: { $0.name.hasSuffix(".zip") && $0.name.localizedCaseInsensitiveContains("Tau") })
                 ?? release.assets.first(where: { $0.name.hasSuffix(".zip") }) else {
-            tauState = .error("未在 Release 中找到 .zip 安装包")
+            tauState = .error("未在 Release 中找到 .dmg 或 .zip 安装包")
             return
         }
 
@@ -153,28 +154,39 @@ final class UpdaterService {
             try fm.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
 
             let (downloadedURL, _) = try await URLSession.shared.download(from: asset.downloadURL)
-            let zipURL = stagingRoot.appendingPathComponent(asset.name)
-            try fm.moveItem(at: downloadedURL, to: zipURL)
+            let localArchive = stagingRoot.appendingPathComponent(asset.name)
+            try fm.moveItem(at: downloadedURL, to: localArchive)
 
             tauState = .downloading(progressText: "正在解压新版本...")
             let extractDir = stagingRoot.appendingPathComponent("extracted", isDirectory: true)
             try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
-            try await runProcess("/usr/bin/ditto", args: ["-xk", zipURL.path, extractDir.path])
+
+            if asset.name.hasSuffix(".dmg") {
+                let mountPoint = stagingRoot.appendingPathComponent("dmg-mount", isDirectory: true)
+                try fm.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+                try await runProcess("/usr/bin/hdiutil", args: ["attach", localArchive.path, "-mountpoint", mountPoint.path, "-nobrowse", "-quiet"])
+                let mountedApp = mountPoint.appendingPathComponent("Tau.app")
+                let stagedApp = extractDir.appendingPathComponent("Tau.app")
+                if fm.fileExists(atPath: mountedApp.path) {
+                    try fm.copyItem(at: mountedApp, to: stagedApp)
+                }
+                _ = try? await runProcess("/usr/bin/hdiutil", args: ["detach", mountPoint.path, "-quiet"])
+            } else {
+                try await runProcess("/usr/bin/ditto", args: ["-xk", localArchive.path, extractDir.path])
+            }
 
             guard let newAppURL = findAppBundle(in: extractDir) else {
-                throw NSError(domain: "Tau.Updater", code: 4, userInfo: [NSLocalizedDescriptionKey: "压缩包中未找到 Tau.app"])
+                throw NSError(domain: "Tau.Updater", code: 4, userInfo: [NSLocalizedDescriptionKey: "安装包中未找到 Tau.app"])
             }
 
             let currentBundleURL = Bundle.main.bundleURL
             guard currentBundleURL.pathExtension == "app" else {
-                // Dev mode (running via swift run): reveal downloaded Tau.app in Finder
                 NSWorkspace.shared.activateFileViewerSelecting([newAppURL])
                 tauState = .readyToRestart(version: release.version)
                 return
             }
 
             tauState = .readyToRestart(version: release.version)
-            // Store staged app path for relaunch
             stagedTauAppURL = newAppURL
         } catch {
             tauState = .error("更新 Tau 失败: \(error.localizedDescription)")
