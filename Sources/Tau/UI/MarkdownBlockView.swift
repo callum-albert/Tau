@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import WebKit
 
 /// Native block-level Markdown + code + math/CJK-friendly renderer.
 /// Handles headings, lists, blockquotes, horizontal rules, tables, fenced code blocks,
@@ -61,16 +62,7 @@ struct MarkdownBlockView: View {
                     .padding(.vertical, 2)
 
                 case .mathBlock(let formula):
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        Text(MathFormatter.format(formula))
-                            .font(.system(size: fontSize + 0.5, design: .serif))
-                            .foregroundStyle(TauTheme.Colors.primaryText)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                    }
-                    .background(TauTheme.Colors.subtleSurface.opacity(0.7))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    KaTeXMathBlockView(formula: formula, fontSize: fontSize + 1)
 
                 case .table(let headers, let rows):
                     MarkdownTableView(headers: headers, rows: rows, fontSize: max(12, fontSize - 1))
@@ -299,7 +291,7 @@ private struct MDBlock: Identifiable {
                 continue
             }
 
-            // Display math block $$...$$
+            // Display math block $$...$$ or \[...\]
             if trimmed.hasPrefix("$$") {
                 if trimmed.count > 4 && trimmed.hasSuffix("$$") {
                     let inner = String(trimmed.dropFirst(2).dropLast(2))
@@ -312,6 +304,29 @@ private struct MDBlock: Identifiable {
                 while i < lines.count {
                     let t = lines[i].trimmingCharacters(in: .whitespaces)
                     if t.hasSuffix("$$") {
+                        mathLines.append(String(t.dropLast(2)))
+                        i += 1
+                        break
+                    }
+                    mathLines.append(lines[i])
+                    i += 1
+                }
+                append(.mathBlock(mathLines.joined(separator: "\n")))
+                continue
+            }
+
+            if trimmed.hasPrefix("\\[") {
+                if trimmed.count > 4 && trimmed.hasSuffix("\\]") {
+                    let inner = String(trimmed.dropFirst(2).dropLast(2))
+                    append(.mathBlock(inner))
+                    i += 1
+                    continue
+                }
+                var mathLines: [String] = [String(trimmed.dropFirst(2))]
+                i += 1
+                while i < lines.count {
+                    let t = lines[i].trimmingCharacters(in: .whitespaces)
+                    if t.hasSuffix("\\]") {
                         mathLines.append(String(t.dropLast(2)))
                         i += 1
                         break
@@ -406,6 +421,7 @@ private struct MDBlock: Identifiable {
                 if t.isEmpty
                     || t.hasPrefix("```")
                     || t.hasPrefix("$$")
+                    || t.hasPrefix("\\[")
                     || t == "---" || t == "***" || t == "___"
                     || parseHeading(t) != nil
                     || t.hasPrefix(">")
@@ -462,36 +478,372 @@ private struct MDBlock: Identifiable {
     }
 }
 
-// MARK: - Lightweight LaTeX / Math Symbol Formatter
+// MARK: - KaTeX Block Math View + Inline LaTeX Formatter
+
+private struct KaTeXMathBlockView: View {
+    let formula: String
+    let fontSize: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var measuredHeight: CGFloat = 52
+
+    private static var katexDirectory: URL? {
+        if let res = Bundle.main.resourceURL?.appendingPathComponent("katex", isDirectory: true),
+           FileManager.default.fileExists(atPath: res.appendingPathComponent("katex.min.js").path) {
+            return res
+        }
+        return nil
+    }
+
+    var body: some View {
+        Group {
+            if let katexDir = Self.katexDirectory {
+                KaTeXWebView(
+                    formula: formula,
+                    fontSize: fontSize,
+                    isDark: colorScheme == .dark,
+                    katexDirectory: katexDir,
+                    measuredHeight: $measuredHeight
+                )
+                .frame(height: max(38, measuredHeight))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Text(MathFormatter.format(formula))
+                        .font(.system(size: fontSize, design: .serif))
+                        .foregroundStyle(TauTheme.Colors.primaryText)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
+            }
+        }
+        .background(TauTheme.Colors.subtleSurface.opacity(0.7))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+private struct KaTeXWebView: NSViewRepresentable {
+    let formula: String
+    let fontSize: CGFloat
+    let isDark: Bool
+    let katexDirectory: URL
+    @Binding var measuredHeight: CGFloat
+
+    final class Coordinator: NSObject, WKScriptMessageHandler {
+        var parent: KaTeXWebView
+        var lastSignature: String = ""
+
+        init(parent: KaTeXWebView) {
+            self.parent = parent
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == "katexHeight",
+                  let height = message.body as? Double,
+                  height > 10 else { return }
+            let rounded = ceil(CGFloat(height))
+            if abs(parent.measuredHeight - rounded) > 1 {
+                DispatchQueue.main.async {
+                    self.parent.measuredHeight = rounded
+                }
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.userContentController.add(context.coordinator, name: "katexHeight")
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.setValue(false, forKey: "drawsBackground")
+        return webView
+    }
+
+    func updateNSView(_ webView: WKWebView, context: Context) {
+        context.coordinator.parent = self
+        let sig = "\(formula)|\(fontSize)|\(isDark)"
+        guard context.coordinator.lastSignature != sig else { return }
+        context.coordinator.lastSignature = sig
+
+        let escapedJSON = (try? String(data: JSONEncoder().encode(formula), encoding: .utf8)) ?? "\"\""
+        let textColor = isDark ? "#F0F1F5" : "#1D2129"
+        let html = """
+        <!DOCTYPE html>
+        <html>
+        <head>
+        <meta charset="utf-8">
+        <link rel="stylesheet" href="katex.min.css">
+        <script src="katex.min.js"></script>
+        <style>
+          html, body {
+            margin: 0;
+            padding: 0;
+            background: transparent;
+            color: \(textColor);
+            font-size: \(fontSize)px;
+            overflow-x: auto;
+            overflow-y: hidden;
+          }
+          #math {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 6px 8px;
+            min-height: 24px;
+          }
+          .katex-display {
+            margin: 0 !important;
+          }
+        </style>
+        </head>
+        <body>
+        <div id="math"></div>
+        <script>
+          (function() {
+            const el = document.getElementById('math');
+            const tex = \(escapedJSON);
+            try {
+              katex.render(tex, el, { displayMode: true, throwOnError: false, strict: false });
+            } catch (e) {
+              el.textContent = tex;
+            }
+            const report = () => {
+              const h = Math.max(el.scrollHeight, document.body.scrollHeight);
+              window.webkit.messageHandlers.katexHeight.postMessage(h);
+            };
+            report();
+            if (typeof ResizeObserver !== 'undefined') {
+              new ResizeObserver(report).observe(el);
+            }
+            setTimeout(report, 60);
+          })();
+        </script>
+        </body>
+        </html>
+        """
+        webView.loadHTMLString(html, baseURL: katexDirectory)
+    }
+}
 
 private enum MathFormatter {
     private static let replacements: [(String, String)] = [
-        ("\\alpha", "α"), ("\\beta", "β"), ("\\gamma", "γ"), ("\\delta", "δ"),
-        ("\\epsilon", "ε"), ("\\theta", "θ"), ("\\lambda", "λ"), ("\\mu", "μ"),
-        ("\\pi", "π"), ("\\sigma", "σ"), ("\\tau", "τ"), ("\\phi", "φ"),
-        ("\\omega", "ω"), ("\\Delta", "Δ"), ("\\Sigma", "Σ"), ("\\Omega", "Ω"),
-        ("\\sum", "∑"), ("\\prod", "∏"), ("\\int", "∫"), ("\\infty", "∞"),
+        ("\\zeta", "ζ"), ("\\alpha", "α"), ("\\beta", "β"), ("\\gamma", "γ"), ("\\delta", "δ"),
+        ("\\epsilon", "ε"), ("\\varepsilon", "ε"), ("\\theta", "θ"), ("\\vartheta", "ϑ"),
+        ("\\lambda", "λ"), ("\\mu", "μ"), ("\\nu", "ν"), ("\\xi", "ξ"), ("\\pi", "π"),
+        ("\\rho", "ρ"), ("\\sigma", "σ"), ("\\tau", "τ"), ("\\phi", "φ"), ("\\varphi", "φ"),
+        ("\\chi", "χ"), ("\\psi", "ψ"), ("\\omega", "ω"), ("\\eta", "η"), ("\\kappa", "κ"),
+        ("\\Gamma", "Γ"), ("\\Delta", "Δ"), ("\\Theta", "Θ"), ("\\Lambda", "Λ"),
+        ("\\Xi", "Ξ"), ("\\Pi", "Π"), ("\\Sigma", "Σ"), ("\\Phi", "Φ"),
+        ("\\Psi", "Ψ"), ("\\Omega", "Ω"),
+        ("\\sum", "∑"), ("\\prod", "∏"), ("\\int", "∫"), ("\\oint", "∮"), ("\\infty", "∞"),
         ("\\partial", "∂"), ("\\nabla", "∇"), ("\\sqrt", "√"),
-        ("\\approx", "≈"), ("\\neq", "≠"), ("\\leq", "≤"), ("\\geq", "≥"),
-        ("\\pm", "±"), ("\\times", "×"), ("\\cdot", "·"), ("\\div", "÷"),
-        ("\\rightarrow", "→"), ("\\leftarrow", "←"), ("\\Rightarrow", "⇒"),
-        ("\\in", "∈"), ("\\notin", "∉"), ("\\subset", "⊂"), ("\\forall", "∀"), ("\\exists", "∃")
+        ("\\approx", "≈"), ("\\neq", "≠"), ("\\ne", "≠"), ("\\leq", "≤"), ("\\le", "≤"),
+        ("\\geq", "≥"), ("\\ge", "≥"), ("\\equiv", "≡"), ("\\sim", "∼"), ("\\propto", "∝"),
+        ("\\pm", "±"), ("\\mp", "∓"), ("\\times", "×"), ("\\cdot", "·"), ("\\div", "÷"),
+        ("\\rightarrow", "→"), ("\\to", "→"), ("\\leftarrow", "←"), ("\\leftrightarrow", "↔"),
+        ("\\Rightarrow", "⇒"), ("\\implies", "⇒"), ("\\Leftarrow", "⇐"), ("\\Leftrightarrow", "⇔"), ("\\iff", "⇔"),
+        ("\\mapsto", "↦"),
+        ("\\in", "∈"), ("\\notin", "∉"), ("\\subset", "⊂"), ("\\subseteq", "⊆"),
+        ("\\cup", "∪"), ("\\cap", "∩"), ("\\emptyset", "∅"), ("\\forall", "∀"), ("\\exists", "∃"),
+        ("\\cdots", "⋯"), ("\\ldots", "…"), ("\\dots", "…"), ("\\vdots", "⋮"), ("\\ddots", "⋱"),
+        ("\\quad", " "), ("\\qquad", "  "), ("\\,", " "), ("\\;", " "), ("\\!", ""), ("\\ ", " ")
+    ]
+
+    private static let blackboard: [String: String] = [
+        "R": "ℝ", "N": "ℕ", "Z": "ℤ", "Q": "ℚ", "C": "ℂ", "P": "ℙ", "E": "𝔼"
+    ]
+
+    private static let superscripts: [Character: Character] = [
+        "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴",
+        "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",
+        "+": "⁺", "-": "⁻", "=": "⁼", "(": "⁽", ")": "⁾",
+        "n": "ⁿ", "i": "ⁱ"
+    ]
+
+    private static let subscripts: [Character: Character] = [
+        "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄",
+        "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉",
+        "+": "₊", "-": "₋", "=": "₌", "(": "₍", ")": "₎",
+        "a": "ₐ", "e": "ₑ", "o": "ₒ", "x": "ₓ", "i": "ᵢ",
+        "j": "ⱼ", "k": "ₖ", "n": "ₙ", "m": "ₘ", "p": "ₚ", "s": "ₛ", "t": "ₜ"
     ]
 
     static func format(_ raw: String) -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        for (latex, uni) in replacements {
-            s = s.replacingOccurrences(of: latex, with: uni)
+
+        // Replace \mathbb{X}
+        for (letter, symbol) in blackboard {
+            s = s.replacingOccurrences(of: "\\mathbb{\(letter)}", with: symbol)
         }
+
+        // Unwrap \text{...}, \mathrm{...}, \mathbf{...}, \mathit{...}, \operatorname{...}
+        for cmd in ["\\text{", "\\mathrm{", "\\mathbf{", "\\mathit{", "\\operatorname{"] {
+            s = unwrapCommand(cmd, in: s)
+        }
+
+        // Convert \frac{a}{b}, \dfrac{a}{b}, \tfrac{a}{b} -> (a)/(b)
+        for cmd in ["\\frac", "\\dfrac", "\\tfrac"] {
+            s = convertFractions(cmd, in: s)
+        }
+
+        // Symbol replacements (sorted longest-first to avoid partial prefix match)
+        for (latex, uni) in replacements.sorted(by: { $0.0.count > $1.0.count }) {
+            if s.contains(latex) {
+                s = s.replacingOccurrences(of: latex, with: uni)
+            }
+        }
+
+        // Convert ^{...} and _{...} to Unicode superscript/subscript when possible
+        s = convertScripts(in: s)
+
+        // Strip remaining braces around single/simple groups
+        s = s.replacingOccurrences(of: "{", with: "")
+        s = s.replacingOccurrences(of: "}", with: "")
         return s
     }
 
     static func normalizeInlineMath(_ text: String) -> String {
-        // Convert $...$ inline math expressions into readable Unicode math without breaking prices like $0.0001
         guard text.contains("$") || text.contains("\\") else { return text }
-        var out = text
-        for (latex, uni) in replacements where out.contains(latex) {
-            out = out.replacingOccurrences(of: latex, with: uni)
+
+        // Handle \( ... \) inline math
+        var out = replaceDelimitedMath(in: text, open: "\\(", close: "\\)")
+
+        // Handle $...$ inline math without breaking currency values like $4.11 or $0.0001
+        out = replaceDollarMath(in: out)
+        return out
+    }
+
+    private static func replaceDelimitedMath(in text: String, open: String, close: String) -> String {
+        var result = ""
+        var searchStart = text.startIndex
+        while let openRange = text.range(of: open, range: searchStart..<text.endIndex) {
+            result += text[searchStart..<openRange.lowerBound]
+            if let closeRange = text.range(of: close, range: openRange.upperBound..<text.endIndex) {
+                let inner = String(text[openRange.upperBound..<closeRange.lowerBound])
+                result += format(inner)
+                searchStart = closeRange.upperBound
+            } else {
+                result += text[openRange.lowerBound..<text.endIndex]
+                return result
+            }
+        }
+        result += text[searchStart..<text.endIndex]
+        return result
+    }
+
+    private static func replaceDollarMath(in text: String) -> String {
+        var result = ""
+        var i = text.startIndex
+        while i < text.endIndex {
+            if text[i] == "$" {
+                let nextIdx = text.index(after: i)
+                // Skip $$ or escaped or currency like "$4.11" (starts with digit and has no LaTeX/math chars before space)
+                if nextIdx < text.endIndex && text[nextIdx] == "$" {
+                    result.append("$")
+                    i = nextIdx
+                    continue
+                }
+                if let closeIdx = text[nextIdx...].firstIndex(of: "$") {
+                    let candidate = String(text[nextIdx..<closeIdx])
+                    let looksLikeCurrency = candidate.first?.isNumber == true
+                        && !candidate.contains("\\")
+                        && !candidate.contains("^")
+                        && !candidate.contains("_")
+                        && !candidate.contains("=")
+                        && candidate.contains(" ")
+                    if !candidate.isEmpty && !candidate.contains("\n") && !looksLikeCurrency {
+                        result += format(candidate)
+                        i = text.index(after: closeIdx)
+                        continue
+                    }
+                }
+            }
+            result.append(text[i])
+            i = text.index(after: i)
+        }
+        return result
+    }
+
+    private static func unwrapCommand(_ prefix: String, in input: String) -> String {
+        var s = input
+        while let range = s.range(of: prefix) {
+            var depth = 1
+            var cursor = range.upperBound
+            while cursor < s.endIndex && depth > 0 {
+                let ch = s[cursor]
+                if ch == "{" { depth += 1 }
+                else if ch == "}" { depth -= 1 }
+                if depth > 0 { cursor = s.index(after: cursor) }
+            }
+            if depth == 0 {
+                let inner = String(s[range.upperBound..<cursor])
+                s.replaceSubrange(range.lowerBound...cursor, with: inner)
+            } else {
+                break
+            }
+        }
+        return s
+    }
+
+    private static func convertFractions(_ cmd: String, in input: String) -> String {
+        var s = input
+        while let cmdRange = s.range(of: cmd) {
+            var idx = cmdRange.upperBound
+            while idx < s.endIndex && s[idx] == " " { idx = s.index(after: idx) }
+            guard let (num, afterNum) = extractBraceGroup(in: s, from: idx) else { break }
+            var idx2 = afterNum
+            while idx2 < s.endIndex && s[idx2] == " " { idx2 = s.index(after: idx2) }
+            guard let (den, afterDen) = extractBraceGroup(in: s, from: idx2) else { break }
+            let numStr = num.count <= 2 ? num : "(\(num))"
+            let denStr = den.count <= 2 ? den : "(\(den))"
+            s.replaceSubrange(cmdRange.lowerBound..<afterDen, with: "\(numStr)/\(denStr)")
+        }
+        return s
+    }
+
+    private static func extractBraceGroup(in s: String, from start: String.Index) -> (String, String.Index)? {
+        guard start < s.endIndex, s[start] == "{" else { return nil }
+        var depth = 1
+        var cursor = s.index(after: start)
+        while cursor < s.endIndex && depth > 0 {
+            if s[cursor] == "{" { depth += 1 }
+            else if s[cursor] == "}" { depth -= 1 }
+            if depth > 0 { cursor = s.index(after: cursor) }
+        }
+        guard depth == 0 else { return nil }
+        let content = String(s[s.index(after: start)..<cursor])
+        return (content, s.index(after: cursor))
+    }
+
+    private static func convertScripts(in input: String) -> String {
+        var out = ""
+        var i = input.startIndex
+        while i < input.endIndex {
+            let ch = input[i]
+            if ch == "^" || ch == "_" {
+                let isSuper = (ch == "^")
+                let map = isSuper ? superscripts : subscripts
+                let next = input.index(after: i)
+                if next < input.endIndex {
+                    if input[next] == "{", let (group, afterGroup) = extractBraceGroup(in: input, from: next) {
+                        if !group.isEmpty && group.allSatisfy({ map[$0] != nil }) {
+                            out.append(contentsOf: group.compactMap { map[$0] })
+                            i = afterGroup
+                            continue
+                        }
+                    } else if let mapped = map[input[next]] {
+                        out.append(mapped)
+                        i = input.index(after: next)
+                        continue
+                    }
+                }
+            }
+            out.append(ch)
+            i = input.index(after: i)
         }
         return out
     }

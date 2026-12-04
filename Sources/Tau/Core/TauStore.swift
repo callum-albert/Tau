@@ -474,6 +474,12 @@ final class TauStore {
 
         case "agent_settled":
             state.isStreaming = false
+            if let lastIdx = messages.indices.last, messages[lastIdx].role == .assistant {
+                messages[lastIdx].isStreaming = false
+                if messages[lastIdx].completedAt == nil {
+                    messages[lastIdx].completedAt = Date()
+                }
+            }
             streamingMessageId = nil
             streamingBlocksByIndex = [:]
             refreshWorkspaces()
@@ -661,6 +667,7 @@ final class TauStore {
             }
             messages[idx].blocks = mergedBlocks
             messages[idx].isStreaming = false
+            messages[idx].completedAt = Date()
             messages[idx].usage = usage
             messages[idx].errorMessage = errorMsg
             streamingMessageId = nil

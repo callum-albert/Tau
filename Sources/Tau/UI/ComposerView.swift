@@ -264,18 +264,24 @@ struct ComposerView: View {
                     if usage.cacheRead > 0 {
                         Label("缓存 \(usage.cacheRead)", systemImage: "cylinder.split.1x2")
                     }
-                    if usage.totalCost > 0 {
+                    if usage.totalCost > 0 && store.statusEntries["deepseek-balance"] == nil {
                         Label(String(format: "$%.4f", usage.totalCost), systemImage: "creditcard")
                     }
                 }
                 ForEach(store.statusEntries.keys.sorted(), id: \.self) { key in
                     if let val = store.statusEntries[key] {
-                        Text(val)
+                        if key == "deepseek-balance" {
+                            Label(val, systemImage: "yensign.circle")
+                                .monospacedDigit()
+                        } else {
+                            Text(val)
+                        }
                     }
                 }
             }
             .font(.system(size: 11))
             .foregroundStyle(TauTheme.Colors.tertiaryText)
+            .lineLimit(1)
             .frame(height: 16)
             .frame(maxWidth: .infinity, alignment: .center)
             .opacity((!store.statusEntries.isEmpty || lastUsage != nil) ? 1 : 0)

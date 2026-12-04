@@ -191,6 +191,14 @@ private struct AssistantRun {
     var lastUsage: PiUsage? {
         messages.last?.usage
     }
+
+    var startTime: Date {
+        messages.first?.timestamp ?? Date()
+    }
+
+    var endTime: Date? {
+        isRunning ? nil : (messages.last?.completedAt ?? messages.last?.timestamp)
+    }
 }
 
 private struct AssistantRunView: View {
@@ -219,33 +227,41 @@ private struct AssistantRunView: View {
         VStack(alignment: .leading, spacing: 10) {
             if !run.processBlocks.isEmpty || run.isRunning {
                 VStack(alignment: .leading, spacing: 8) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            isExpanded.toggle()
-                        }
-                    } label: {
-                        HStack(spacing: 8) {
-                            if run.isRunning {
-                                ProgressView()
-                                    .controlSize(.small)
-                            } else {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(TauTheme.Colors.success)
+                    HStack(spacing: 10) {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.15)) {
+                                isExpanded.toggle()
                             }
-                            Text(summaryTitle)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(.secondary)
-                            Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                                .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
+                        } label: {
+                            HStack(spacing: 8) {
+                                if run.isRunning {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                } else {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(TauTheme.Colors.success)
+                                }
+                                Text(summaryTitle)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(TauTheme.Colors.subtleSurface)
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(TauTheme.Colors.subtleSurface)
-                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                        .buttonStyle(.plain)
+
+                        RunElapsedTimerView(
+                            startTime: run.startTime,
+                            endTime: run.endTime,
+                            isRunning: run.isRunning
+                        )
                     }
-                    .buttonStyle(.plain)
 
                     if isExpanded && !run.processBlocks.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
@@ -299,6 +315,52 @@ private struct AssistantRunView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct RunElapsedTimerView: View {
+    let startTime: Date
+    let endTime: Date?
+    let isRunning: Bool
+
+    var body: some View {
+        if isRunning {
+            TimelineView(.periodic(from: .now, by: 0.1)) { context in
+                let elapsed = max(0, context.date.timeIntervalSince(startTime))
+                timerContent(elapsed: elapsed, running: true)
+            }
+        } else {
+            let elapsed = max(0, (endTime ?? startTime).timeIntervalSince(startTime))
+            if elapsed >= 0.05 {
+                timerContent(elapsed: elapsed, running: false)
+            }
+        }
+    }
+
+    private func timerContent(elapsed: TimeInterval, running: Bool) -> some View {
+        HStack(spacing: 4) {
+            if running {
+                ProgressView()
+                    .controlSize(.mini)
+            } else {
+                Image(systemName: "clock")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(TauTheme.Colors.tertiaryText)
+            }
+            Text(formatDuration(elapsed))
+                .font(.system(size: 11.5, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(running ? .secondary : TauTheme.Colors.tertiaryText)
+        }
+    }
+
+    private func formatDuration(_ seconds: TimeInterval) -> String {
+        if seconds < 60 {
+            return String(format: "%.1fs", seconds)
+        }
+        let mins = Int(seconds) / 60
+        let secs = seconds.truncatingRemainder(dividingBy: 60)
+        return String(format: "%dm %.1fs", mins, secs)
     }
 }
 

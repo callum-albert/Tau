@@ -31,11 +31,34 @@ final class PiRuntimeManager {
         Bundle.main.resourceURL?.appendingPathComponent("pi", isDirectory: true)
     }
 
+    var bundledExtensionsDirectory: URL? {
+        Bundle.main.resourceURL?.appendingPathComponent("extensions", isDirectory: true)
+    }
+
+    /// Installs or updates bundled built-in extensions (e.g. deepseek-balance) into `agentDirectory/extensions/`.
+    private func syncBundledExtensions() {
+        guard let srcRoot = bundledExtensionsDirectory else { return }
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: srcRoot.path),
+              let items = try? fm.contentsOfDirectory(at: srcRoot, includingPropertiesForKeys: nil) else {
+            return
+        }
+        let dstRoot = agentDirectory.appendingPathComponent("extensions", isDirectory: true)
+        try? fm.createDirectory(at: dstRoot, withIntermediateDirectories: true)
+
+        for srcItem in items {
+            let dstItem = dstRoot.appendingPathComponent(srcItem.lastPathComponent, isDirectory: true)
+            try? fm.removeItem(at: dstItem)
+            try? fm.copyItem(at: srcItem, to: dstItem)
+        }
+    }
+
     /// Ensures a runnable `pi` executable is available and returns its path.
     func ensureRuntimeExecutable() throws -> URL {
         let fm = FileManager.default
         try fm.createDirectory(at: appSupportDirectory, withIntermediateDirectories: true)
         try fm.createDirectory(at: agentDirectory, withIntermediateDirectories: true)
+        syncBundledExtensions()
 
         if let bundledDir = bundledPiDirectory,
            fm.isExecutableFile(atPath: bundledDir.appendingPathComponent("pi").path) {

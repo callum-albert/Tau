@@ -60,6 +60,29 @@ iconutil -c icns "$ICONSET_DIR" -o "$APP_DIR/Contents/Resources/AppIcon.icns"
 echo "==> Embedding standalone Pi runtime into Tau.app/Contents/Resources/pi..."
 tar -xzf "$PI_ARCHIVE" -C "$APP_DIR/Contents/Resources"
 
+KATEX_DIR="$CACHE_DIR/katex"
+if [[ ! -f "$KATEX_DIR/katex.min.js" ]]; then
+  echo "==> Downloading offline KaTeX assets..."
+  mkdir -p "$KATEX_DIR/fonts"
+  curl -fsSL https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js -o "$KATEX_DIR/katex.min.js"
+  curl -fsSL https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css -o "$KATEX_DIR/katex.min.css"
+  grep -oE 'fonts/[^)]+\.woff2' "$KATEX_DIR/katex.min.css" | sort -u | while read -r font; do
+    curl -fsSL "https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/${font}" -o "$KATEX_DIR/${font}"
+  done
+fi
+
+if [[ -d "$KATEX_DIR" ]]; then
+  echo "==> Embedding offline KaTeX math renderer into Tau.app/Contents/Resources/katex..."
+  rm -rf "$APP_DIR/Contents/Resources/katex"
+  cp -R "$KATEX_DIR" "$APP_DIR/Contents/Resources/katex"
+fi
+
+if [[ -d "$ROOT_DIR/extensions" ]]; then
+  echo "==> Embedding built-in Pi extensions into Tau.app/Contents/Resources/extensions..."
+  rm -rf "$APP_DIR/Contents/Resources/extensions"
+  cp -R "$ROOT_DIR/extensions" "$APP_DIR/Contents/Resources/extensions"
+fi
+
 cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

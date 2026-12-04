@@ -181,6 +181,7 @@ struct ChatMessage: Identifiable, Equatable, Sendable {
     let role: ChatRole
     var blocks: [ChatBlock]
     var timestamp: Date
+    var completedAt: Date? = nil
     var isStreaming: Bool = false
     var usage: PiUsage?
     var errorMessage: String?
