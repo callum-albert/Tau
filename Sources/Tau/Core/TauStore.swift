@@ -13,6 +13,7 @@ final class TauStore {
     // Navigation & Layout
     var destination: SidebarDestination = .chat
     var isSidebarVisible: Bool = true
+    var isRightSidebarVisible: Bool = false
     var sessionSearchQuery: String = ""
 
     // Workspace & Session
@@ -54,7 +55,9 @@ final class TauStore {
 
     init() {
         let saved = sessionStore.savedWorkspacePaths()
-        self.currentWorkspacePath = saved.first ?? NSHomeDirectory()
+        let defaultWS = PiRuntimeManager.shared.defaultWorkspaceDirectory
+        try? FileManager.default.createDirectory(at: defaultWS, withIntermediateDirectories: true)
+        self.currentWorkspacePath = saved.first ?? defaultWS.path
         setupRPCHandlers()
         refreshWorkspaces()
     }
@@ -156,7 +159,8 @@ final class TauStore {
             let exe = try PiRuntimeManager.shared.ensureRuntimeExecutable()
             piVersion = PiRuntimeManager.shared.currentVersion()
             let cwdURL = URL(fileURLWithPath: workspacePath, isDirectory: true)
-            let fallbackCwd = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+            let fallbackCwd = PiRuntimeManager.shared.defaultWorkspaceDirectory
+            try? FileManager.default.createDirectory(at: fallbackCwd, withIntermediateDirectories: true)
             let finalCwd = FileManager.default.fileExists(atPath: cwdURL.path) ? cwdURL : fallbackCwd
 
             try rpcClient.start(

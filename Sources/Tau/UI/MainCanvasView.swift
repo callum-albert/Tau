@@ -2,7 +2,17 @@ import SwiftUI
 
 struct MainCanvasView: View {
     @Bindable var store: TauStore
-    @Environment(\.openSettings) private var openSettings
+    @AppStorage("tau.fontSize") private var fontSize: Double = 14
+    @AppStorage("tau.chatWidthMode") private var chatWidthMode: String = "standard"
+
+    private var chatMaxWidth: CGFloat {
+        switch chatWidthMode {
+        case "compact": return 640
+        case "wide": return 960
+        case "full": return .infinity
+        default: return TauTheme.Layout.messageMaxWidth
+        }
+    }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -113,37 +123,21 @@ struct MainCanvasView: View {
                 .help(err)
             }
 
-            if store.destination == .chat {
+            if !store.isRightSidebarVisible {
                 Button {
-                    store.toggleEphemeral()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: store.isEphemeral ? "eye.slash.fill" : "clock.arrow.trianglehead.counterclockwise.rotate.90")
-                            .font(.system(size: 12))
-                        Text("临时聊天")
-                            .font(.system(size: 12.5, weight: store.isEphemeral ? .semibold : .regular))
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        store.isRightSidebarVisible = true
                     }
-                    .foregroundStyle(store.isEphemeral ? TauTheme.Colors.accent : .secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(store.isEphemeral ? TauTheme.Colors.accentSoft : Color.clear)
-                    .clipShape(Capsule())
+                } label: {
+                    Image(systemName: "sidebar.right")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("开启后不保存会话记录 (--no-session)")
+                .help("展开右侧工具栏")
             }
-
-            Button {
-                openSettings()
-            } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("设置 (⌘,)")
         }
         .frame(height: 44)
         .padding(.horizontal, 16)
@@ -170,7 +164,7 @@ struct MainCanvasView: View {
                         .clipShape(Capsule())
                 }
 
-                ComposerView(store: store, showInlineSelectors: true)
+                ComposerView(store: store, showInlineSelectors: true, maxWidth: min(chatMaxWidth, 820))
                     .padding(.horizontal, 28)
 
                 Spacer()
@@ -182,10 +176,12 @@ struct MainCanvasView: View {
                 MessageListView(
                     messages: store.messages,
                     isStreaming: store.state.isStreaming,
-                    isCompacting: store.state.isCompacting
+                    isCompacting: store.state.isCompacting,
+                    fontSize: CGFloat(fontSize),
+                    maxWidth: chatMaxWidth
                 )
 
-                ComposerView(store: store, showInlineSelectors: false)
+                ComposerView(store: store, showInlineSelectors: false, maxWidth: min(chatMaxWidth, 820))
                     .padding(.horizontal, 28)
                     .padding(.bottom, 14)
                     .padding(.top, 2)

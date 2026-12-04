@@ -5,6 +5,8 @@ struct MessageListView: View {
     let messages: [ChatMessage]
     let isStreaming: Bool
     let isCompacting: Bool
+    var fontSize: CGFloat = 14
+    var maxWidth: CGFloat = TauTheme.Layout.messageMaxWidth
 
     @State private var userScrolledUp = false
 
@@ -13,7 +15,7 @@ struct MessageListView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
                     ForEach(messages) { message in
-                        MessageRowView(message: message)
+                        MessageRowView(message: message, fontSize: fontSize)
                             .id(message.id)
                     }
 
@@ -32,7 +34,7 @@ struct MessageListView: View {
                         .frame(height: 16)
                         .id("bottom-anchor")
                 }
-                .frame(maxWidth: TauTheme.Layout.messageMaxWidth, alignment: .leading)
+                .frame(maxWidth: maxWidth, alignment: .leading)
                 .padding(.horizontal, 28)
                 .padding(.top, 16)
                 .padding(.bottom, 8)
@@ -83,6 +85,7 @@ struct MessageListView: View {
 
 private struct MessageRowView: View {
     let message: ChatMessage
+    var fontSize: CGFloat = 14
 
     var body: some View {
         if message.role == .user {
@@ -100,7 +103,7 @@ private struct MessageRowView: View {
                     switch block {
                     case .text(_, let text):
                         Text(text)
-                            .font(.system(size: 14))
+                            .font(.system(size: fontSize))
                             .lineSpacing(3)
                             .textSelection(.enabled)
                             .padding(.horizontal, 14)
@@ -140,7 +143,7 @@ private struct MessageRowView: View {
                 case .toolCall(let item):
                     ToolCallCardView(item: item)
                 case .text(_, let text):
-                    MarkdownBlockView(text: text)
+                    MarkdownBlockView(text: text, fontSize: fontSize)
                 case .image(_, let data, _):
                     if let nsImage = NSImage(data: data) {
                         Image(nsImage: nsImage)

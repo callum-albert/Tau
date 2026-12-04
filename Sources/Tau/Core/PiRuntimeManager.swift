@@ -9,6 +9,7 @@ final class PiRuntimeManager {
     let appSupportDirectory: URL
     let runtimeDirectory: URL
     let agentDirectory: URL
+    let defaultWorkspaceDirectory: URL
 
     private init() {
         let fm = FileManager.default
@@ -18,6 +19,8 @@ final class PiRuntimeManager {
         self.runtimeDirectory = appSupportDirectory.appendingPathComponent("pi-runtime", isDirectory: true)
         // Isolated Tau agent directory (does not share sessions/state with local ~/.pi/agent CLI)
         self.agentDirectory = appSupportDirectory.appendingPathComponent("agent", isDirectory: true)
+        // Safe app-owned default workspace (avoids triggering ~/Documents or ~/Desktop TCC prompts on launch)
+        self.defaultWorkspaceDirectory = appSupportDirectory.appendingPathComponent("workspace", isDirectory: true)
     }
 
     var managedPiExecutable: URL {

@@ -6,6 +6,7 @@ import AppKit
 /// while prose uses native AttributedString(markdown:) with zero WebView overhead.
 struct MarkdownBlockView: View {
     let text: String
+    var fontSize: CGFloat = 14
 
     private var segments: [MarkdownSegment] {
         MarkdownSegment.parse(text)
@@ -16,9 +17,9 @@ struct MarkdownBlockView: View {
             ForEach(segments) { segment in
                 switch segment.kind {
                 case .prose(let content):
-                    ProseMarkdownText(content: content)
+                    ProseMarkdownText(content: content, fontSize: fontSize)
                 case .code(let language, let code):
-                    CodeBlockCard(language: language, code: code)
+                    CodeBlockCard(language: language, code: code, fontSize: max(11, fontSize - 1.5))
                 }
             }
         }
@@ -28,6 +29,7 @@ struct MarkdownBlockView: View {
 
 private struct ProseMarkdownText: View {
     let content: String
+    var fontSize: CGFloat = 14
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -39,13 +41,13 @@ private struct ProseMarkdownText: View {
                         options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
                     ) {
                         Text(attr)
-                            .font(.system(size: 14))
+                            .font(.system(size: fontSize))
                             .lineSpacing(4)
                             .foregroundStyle(TauTheme.Colors.primaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
                         Text(trimmed)
-                            .font(.system(size: 14))
+                            .font(.system(size: fontSize))
                             .lineSpacing(4)
                             .foregroundStyle(TauTheme.Colors.primaryText)
                             .fixedSize(horizontal: false, vertical: true)
@@ -59,6 +61,7 @@ private struct ProseMarkdownText: View {
 private struct CodeBlockCard: View {
     let language: String
     let code: String
+    var fontSize: CGFloat = 12.5
     @State private var copied = false
 
     var body: some View {
@@ -95,7 +98,7 @@ private struct CodeBlockCard: View {
 
             ScrollView(.horizontal, showsIndicators: true) {
                 Text(code)
-                    .font(.system(size: 12.5, design: .monospaced))
+                    .font(.system(size: fontSize, design: .monospaced))
                     .foregroundStyle(TauTheme.Colors.primaryText)
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)

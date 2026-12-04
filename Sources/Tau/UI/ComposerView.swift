@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct ComposerView: View {
     @Bindable var store: TauStore
     var showInlineSelectors: Bool = false
+    var maxWidth: CGFloat = TauTheme.Layout.composerMaxWidth
 
     @State private var textHeight: CGFloat = 24
 
@@ -213,35 +214,35 @@ struct ComposerView: View {
             )
             .shadow(color: .black.opacity(0.05), radius: 10, y: 3)
 
-            // Subtle bottom status / metrics bar (Image-3 footer)
-            if !store.statusEntries.isEmpty || lastUsage != nil {
-                HStack(spacing: 14) {
-                    if let usage = lastUsage, usage.totalTokens > 0 {
-                        Label("\(usage.totalTokens) tokens", systemImage: "gauge.with.dots.needle.33percent")
-                        if usage.cacheRead > 0 {
-                            Label("缓存 \(usage.cacheRead)", systemImage: "cylinder.split.1x2")
-                        }
-                        if usage.totalCost > 0 {
-                            Label(String(format: "$%.4f", usage.totalCost), systemImage: "creditcard")
-                        }
+            // Fixed-height subtle bottom status / metrics bar (prevents vertical jitter)
+            HStack(spacing: 14) {
+                if let usage = lastUsage, usage.totalTokens > 0 {
+                    Label("\(usage.totalTokens) tokens", systemImage: "gauge.with.dots.needle.33percent")
+                    if usage.cacheRead > 0 {
+                        Label("缓存 \(usage.cacheRead)", systemImage: "cylinder.split.1x2")
                     }
-                    ForEach(store.statusEntries.keys.sorted(), id: \.self) { key in
-                        if let val = store.statusEntries[key] {
-                            Text(val)
-                        }
+                    if usage.totalCost > 0 {
+                        Label(String(format: "$%.4f", usage.totalCost), systemImage: "creditcard")
                     }
                 }
-                .font(.system(size: 11))
-                .foregroundStyle(TauTheme.Colors.tertiaryText)
-                .frame(maxWidth: .infinity, alignment: .center)
+                ForEach(store.statusEntries.keys.sorted(), id: \.self) { key in
+                    if let val = store.statusEntries[key] {
+                        Text(val)
+                    }
+                }
             }
+            .font(.system(size: 11))
+            .foregroundStyle(TauTheme.Colors.tertiaryText)
+            .frame(height: 16)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .opacity((!store.statusEntries.isEmpty || lastUsage != nil) ? 1 : 0)
 
             // Extension below-editor widgets
             if !store.belowEditorWidgets.isEmpty {
                 WidgetStackView(widgets: store.belowEditorWidgets)
             }
         }
-        .frame(maxWidth: TauTheme.Layout.composerMaxWidth)
+        .frame(maxWidth: maxWidth)
     }
 
     private var lastUsage: PiUsage? {
@@ -327,6 +328,7 @@ struct WorkspacePickerButton: View {
             .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .fixedSize()
     }
 }
@@ -401,6 +403,7 @@ struct ModelAndThinkingPickerButton: View {
             .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .fixedSize()
     }
 }
@@ -478,8 +481,14 @@ struct NativePromptTextView: NSViewRepresentable {
         if textView.string != text {
             textView.string = text
             textView.needsDisplay = true
-            DispatchQueue.main.async {
-                context.coordinator.recalculateHeight(textView)
+            if text.isEmpty {
+                if abs(calculatedHeight - 24) > 1 {
+                    calculatedHeight = 24
+                }
+            } else {
+                DispatchQueue.main.async {
+                    context.coordinator.recalculateHeight(textView)
+                }
             }
         }
         textView.onSubmit = onSubmit

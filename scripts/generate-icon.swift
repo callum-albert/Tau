@@ -1,5 +1,6 @@
 #!/usr/bin/env swift
 import AppKit
+import CoreText
 import Foundation
 
 guard CommandLine.arguments.count >= 2 else {
@@ -39,52 +40,61 @@ func renderIcon(pixelSize: Int) -> Data? {
     ) else { return nil }
 
     NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    guard let nsCtx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+    NSGraphicsContext.current = nsCtx
+    let cgCtx = nsCtx.cgContext
 
-    // macOS icon padding (~10% inset for standard macOS grid)
+    // Pure white macOS squircle background
     let inset = size * 0.09
     let bgRect = NSRect(x: inset, y: inset, width: size - inset * 2, height: size - inset * 2)
     let bgRadius = bgRect.width * 0.235
     let bgPath = NSBezierPath(roundedRect: bgRect, xRadius: bgRadius, yRadius: bgRadius)
 
-    // Crisp white squircle background
     NSColor.white.setFill()
     bgPath.fill()
     NSColor(calibratedWhite: 0.0, alpha: 0.08).setStroke()
     bgPath.lineWidth = max(1.0, size * 0.008)
     bgPath.stroke()
 
-    // Inner blue gradient Tau mark centered on white background
-    let innerSize = bgRect.width * 0.62
-    let innerRect = NSRect(
-        x: bgRect.midX - innerSize / 2.0,
-        y: bgRect.midY - innerSize / 2.0,
-        width: innerSize,
-        height: innerSize
-    )
-    let innerRadius = innerSize * 0.25
-    let innerPath = NSBezierPath(roundedRect: innerRect, xRadius: innerRadius, yRadius: innerRadius)
-
-    let topColor = NSColor(calibratedRed: 0.35, green: 0.54, blue: 0.98, alpha: 1.0)
-    let bottomColor = NSColor(calibratedRed: 0.22, green: 0.42, blue: 0.93, alpha: 1.0)
-    let gradient = NSGradient(starting: topColor, ending: bottomColor)
-    gradient?.draw(in: innerPath, angle: -90)
-
-    // Crisp white Tau 'τ' glyph centered
-    let fontSize = innerRect.width * 0.68
-    let font = NSFont(name: "Georgia-Bold", size: fontSize)
+    // Render colorful gradient 'π' glyph centered on white background
+    let fontSize = bgRect.width * 0.68
+    let nsFont = NSFont(name: "Georgia-Bold", size: fontSize)
         ?? NSFont.systemFont(ofSize: fontSize, weight: .bold)
-    let attrs: [NSAttributedString.Key: Any] = [
-        .font: font,
-        .foregroundColor: NSColor.white
-    ]
-    let str = NSAttributedString(string: "τ", attributes: attrs)
-    let textSize = str.size()
-    let drawPoint = NSPoint(
-        x: innerRect.midX - textSize.width / 2.0,
-        y: innerRect.midY - textSize.height / 2.0 + innerRect.height * 0.03
-    )
-    str.draw(at: drawPoint)
+    let ctFont = nsFont as CTFont
+
+    var unichar = ("π" as NSString).character(at: 0)
+    var glyph = CGGlyph()
+    CTFontGetGlyphsForCharacters(ctFont, &unichar, &glyph, 1)
+
+    if let glyphPath = CTFontCreatePathForGlyph(ctFont, glyph, nil) {
+        let bbox = glyphPath.boundingBox
+        let tx = bgRect.midX - bbox.midX
+        let ty = bgRect.midY - bbox.midY
+        var transform = CGAffineTransform(translationX: tx, y: ty)
+        if let centeredPath = glyphPath.copy(using: &transform) {
+            cgCtx.saveGState()
+            cgCtx.addPath(centeredPath)
+            cgCtx.clip()
+
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            let colors = [
+                NSColor(calibratedRed: 0.23, green: 0.51, blue: 0.96, alpha: 1.0).cgColor, // Blue
+                NSColor(calibratedRed: 0.55, green: 0.36, blue: 0.96, alpha: 1.0).cgColor, // Violet
+                NSColor(calibratedRed: 0.93, green: 0.28, blue: 0.60, alpha: 1.0).cgColor  // Coral Pink
+            ] as CFArray
+            let locations: [CGFloat] = [0.0, 0.52, 1.0]
+            if let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: locations) {
+                let cBounds = centeredPath.boundingBox
+                cgCtx.drawLinearGradient(
+                    gradient,
+                    start: CGPoint(x: cBounds.minX, y: cBounds.maxY),
+                    end: CGPoint(x: cBounds.maxX, y: cBounds.minY),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
+            }
+            cgCtx.restoreGState()
+        }
+    }
 
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])

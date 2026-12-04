@@ -60,6 +60,8 @@ final class TauAppDelegate: NSObject, NSApplicationDelegate {
 struct TauRootView: View {
     @Bindable var store: TauStore
     @AppStorage("tau.appearance") private var appearanceMode: String = "system"
+    @AppStorage("tau.leftSidebarWidth") private var leftSidebarWidth: Double = 264
+    @AppStorage("tau.rightSidebarWidth") private var rightSidebarWidth: Double = 320
 
     private var preferredColorScheme: ColorScheme? {
         switch appearanceMode {
@@ -72,14 +74,59 @@ struct TauRootView: View {
     var body: some View {
         HStack(spacing: 0) {
             if store.isSidebarVisible {
-                SidebarView(store: store)
+                SidebarView(store: store, width: CGFloat(leftSidebarWidth))
                     .transition(.move(edge: .leading))
-                Divider()
+                ResizableSplitDivider { delta in
+                    leftSidebarWidth = min(max(leftSidebarWidth + delta, 200), 380)
+                }
             }
 
             MainCanvasView(store: store)
+
+            if store.isRightSidebarVisible {
+                ResizableSplitDivider { delta in
+                    rightSidebarWidth = min(max(rightSidebarWidth - delta, 250), 500)
+                }
+                RightSidebarView(store: store, width: CGFloat(rightSidebarWidth))
+                    .transition(.move(edge: .trailing))
+            }
         }
         .ignoresSafeArea(.container, edges: .top)
         .preferredColorScheme(preferredColorScheme)
+    }
+}
+
+private struct ResizableSplitDivider: View {
+    let onDragDelta: (CGFloat) -> Void
+    @State private var lastTranslation: CGFloat = 0
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(TauTheme.Colors.border)
+                .frame(width: 1)
+            Rectangle()
+                .fill(Color.clear)
+                .frame(width: 6)
+                .contentShape(Rectangle())
+        }
+        .onHover { hovering in
+            if hovering {
+                NSCursor.resizeLeftRight.push()
+            } else {
+                NSCursor.pop()
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 1)
+                .onChanged { value in
+                    let delta = value.translation.width - lastTranslation
+                    lastTranslation = value.translation.width
+                    onDragDelta(delta)
+                }
+                .onEnded { _ in
+                    lastTranslation = 0
+                }
+        )
     }
 }

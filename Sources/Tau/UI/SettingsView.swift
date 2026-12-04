@@ -17,6 +17,8 @@ struct SettingsView: View {
     @State private var apiKeyInput: String = ""
 
     @AppStorage("tau.appearance") private var appearanceMode: String = "system"
+    @AppStorage("tau.fontSize") private var fontSize: Double = 14
+    @AppStorage("tau.chatWidthMode") private var chatWidthMode: String = "standard"
 
     var body: some View {
         TabView {
@@ -51,11 +53,30 @@ struct SettingsView: View {
 
     private var generalTab: some View {
         Form {
-            Section("外观") {
+            Section("显示设置") {
                 Picker("界面主题", selection: $appearanceMode) {
                     Text("跟随系统").tag("system")
                     Text("浅色").tag("light")
                     Text("深色").tag("dark")
+                }
+                .pickerStyle(.segmented)
+
+                HStack {
+                    Text("正文字体大小")
+                    Spacer()
+                    Slider(value: $fontSize, in: 12...18, step: 0.5)
+                        .frame(width: 180)
+                    Text("\(String(format: "%.1f", fontSize)) pt")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 52, alignment: .trailing)
+                }
+
+                Picker("会话区左右宽度", selection: $chatWidthMode) {
+                    Text("紧凑").tag("compact")
+                    Text("标准").tag("standard")
+                    Text("宽松").tag("wide")
+                    Text("铺满").tag("full")
                 }
                 .pickerStyle(.segmented)
             }

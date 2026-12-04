@@ -3,6 +3,7 @@ import AppKit
 
 struct SidebarView: View {
     @Bindable var store: TauStore
+    var width: CGFloat = TauTheme.Layout.sidebarWidth
     @State private var isSearching = false
     @State private var collapsedWorkspaces: Set<String> = []
 
@@ -159,10 +160,12 @@ struct SidebarView: View {
                             isCurrentWorkspace: store.currentWorkspacePath == group.path,
                             activeSessionFile: store.activeSessionFile,
                             onToggleCollapse: {
-                                if collapsedWorkspaces.contains(group.path) {
-                                    collapsedWorkspaces.remove(group.path)
-                                } else {
-                                    collapsedWorkspaces.insert(group.path)
+                                withAnimation(.easeInOut(duration: 0.15)) {
+                                    if collapsedWorkspaces.contains(group.path) {
+                                        collapsedWorkspaces.remove(group.path)
+                                    } else {
+                                        collapsedWorkspaces.insert(group.path)
+                                    }
                                 }
                             },
                             onSelectWorkspace: {
@@ -181,7 +184,7 @@ struct SidebarView: View {
                 .padding(.vertical, 4)
             }
         }
-        .frame(width: TauTheme.Layout.sidebarWidth)
+        .frame(width: width)
         .background(SidebarVisualEffectBackground())
     }
 
@@ -246,7 +249,11 @@ private struct WorkspaceSectionView: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 Button(action: onToggleCollapse) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
+                        Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 10)
                         Image(systemName: "folder")
                             .font(.system(size: 12))
                             .foregroundStyle(isCurrentWorkspace ? TauTheme.Colors.accent : .secondary)
@@ -254,11 +261,11 @@ private struct WorkspaceSectionView: View {
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(TauTheme.Colors.primaryText)
                             .lineLimit(1)
+                        Spacer(minLength: 0)
                     }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-
-                Spacer()
 
                 if isHoveringHeader {
                     Button(action: onSelectWorkspace) {
