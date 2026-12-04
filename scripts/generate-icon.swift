@@ -56,8 +56,8 @@ func renderIcon(pixelSize: Int) -> Data? {
     bgPath.lineWidth = max(1.0, size * 0.006)
     bgPath.stroke()
 
-    // Crisp vector 'π' matching the uploaded reference icon (orange-amber topTrailing -> green -> blue bottomLeading)
-    let fontSize = bgRect.width * 0.56
+    // Crisp vector 'π' matching TauLogoMark on the welcome screen (0.78 scale, orange-amber -> green -> blue)
+    let fontSize = bgRect.width * 0.78
     let nsFont = NSFont(name: "Georgia-BoldItalic", size: fontSize)
         ?? NSFont(name: "TimesNewRomanPS-BoldItalicMT", size: fontSize)
         ?? NSFont.systemFont(ofSize: fontSize, weight: .bold)
