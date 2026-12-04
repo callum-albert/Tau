@@ -108,8 +108,9 @@ final class PiRPCClient: @unchecked Sendable {
         proc.terminationHandler = { [weak self] terminated in
             guard let client = self else { return }
             let status = terminated.terminationStatus
+            let pid = terminated.processIdentifier
             client.ioQueue.async {
-                client.handleTermination(status: status)
+                client.handleTermination(pid: pid, status: status)
             }
         }
 
@@ -129,6 +130,7 @@ final class PiRPCClient: @unchecked Sendable {
     func stop() {
         let proc: Process? = ioQueue.sync {
             let p = self.process
+            p?.terminationHandler = nil
             self.stdinHandle?.closeFile()
             self.stdinHandle = nil
             self.process = nil
@@ -241,7 +243,11 @@ final class PiRPCClient: @unchecked Sendable {
         onEvent?(parsed)
     }
 
-    private func handleTermination(status: Int32) {
+    private func handleTermination(pid: Int32, status: Int32) {
+        // Ignore stale termination callbacks from a previously replaced process
+        guard let current = process, current.processIdentifier == pid else {
+            return
+        }
         let continuations = pendingResponses.values
         pendingResponses.removeAll()
         for cont in continuations {

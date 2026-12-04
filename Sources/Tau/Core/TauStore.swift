@@ -260,6 +260,9 @@ final class TauStore {
         }
 
         Task {
+            if !rpcClient.isRunning {
+                await startSession(workspacePath: currentWorkspacePath, sessionFile: activeSessionFile)
+            }
             var payload: [String: Any] = ["message": combinedMessage]
             if !attachmentsToSend.isEmpty {
                 payload["images"] = attachmentsToSend.map { att in
