@@ -1,0 +1,29 @@
+name: Release Tau
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and bundle Tau.app
+        env:
+          TAU_VERSION: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAU_VERSION#v}"
+          TAU_VERSION="$VERSION" bash scripts/bundle-app.sh
+
+      - name: Upload Release Assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Tau-macos-*.zip
+          generate_release_notes: true

@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT_DIR"
+
+VERSION="${TAU_VERSION:-1.0.0}"
+ARCH="$(uname -m)"
+if [[ "$ARCH" == "arm64" ]]; then
+  PI_ASSET="pi-darwin-arm64.tar.gz"
+  OUT_ZIP="Tau-macos-arm64.zip"
+else
+  PI_ASSET="pi-darwin-x64.tar.gz"
+  OUT_ZIP="Tau-macos-x64.zip"
+fi
+
+# Prefer MacOSX26.x SDK when running under CommandLineTools without Xcode.app's SwiftUIMacros
+if [[ -z "${SDKROOT:-}" ]]; then
+  if [[ -d "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk" && ! -d "/Applications/Xcode.app" ]]; then
+    export SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"
+  fi
+fi
+
+echo "==> Building Tau ($VERSION) in release mode..."
+swift build -c release
+
+BIN_PATH="$(swift build -c release --show-bin-path)/Tau"
+if [[ ! -x "$BIN_PATH" ]]; then
+  echo "Error: Built binary not found at $BIN_PATH" >&2
+  exit 1
+fi
+
+CACHE_DIR="$ROOT_DIR/.build-cache"
+mkdir -p "$CACHE_DIR"
+
+PI_ARCHIVE="$CACHE_DIR/$PI_ASSET"
+if [[ ! -f "$PI_ARCHIVE" ]]; then
+  echo "==> Downloading standalone Pi runtime ($PI_ASSET)..."
+  if [[ -n "${PI_VERSION:-}" ]]; then
+    PI_URL="https://github.com/earendil-works/pi/releases/download/v${PI_VERSION}/${PI_ASSET}"
+  else
+    PI_URL="https://github.com/earendil-works/pi/releases/latest/download/${PI_ASSET}"
+  fi
+  curl -fL "$PI_URL" -o "$PI_ARCHIVE"
+fi
+
+APP_DIR="$ROOT_DIR/dist/Tau.app"
+rm -rf "$APP_DIR"
+mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+
+cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/Tau"
+chmod +x "$APP_DIR/Contents/MacOS/Tau"
+
+echo "==> Embedding standalone Pi runtime into Tau.app/Contents/Resources/pi..."
+tar -xzf "$PI_ARCHIVE" -C "$APP_DIR/Contents/Resources"
+
+cat > "$APP_DIR/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>zh_CN</string>
+    <key>CFBundleExecutable</key>
+    <string>Tau</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.callum.tau</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Tau</string>
+    <key>CFBundleDisplayName</key>
+    <string>Tau</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>${VERSION}</string>
+    <key>CFBundleVersion</key>
+    <string>${VERSION}</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
+</dict>
+</plist>
+PLIST
+
+echo "==> Ad-hoc signing Tau.app..."
+codesign --force --deep --sign - "$APP_DIR"
+
+echo "==> Creating release zip ($OUT_ZIP)..."
+rm -f "$ROOT_DIR/dist/$OUT_ZIP"
+ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$ROOT_DIR/dist/$OUT_ZIP"
+
+echo "==> Done!"
+du -sh "$APP_DIR" "$ROOT_DIR/dist/$OUT_ZIP"

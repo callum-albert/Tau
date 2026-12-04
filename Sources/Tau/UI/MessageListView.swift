@@ -1,0 +1,342 @@
+import SwiftUI
+import AppKit
+
+struct MessageListView: View {
+    let messages: [ChatMessage]
+    let isStreaming: Bool
+    let isCompacting: Bool
+
+    @State private var userScrolledUp = false
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 20) {
+                    ForEach(messages) { message in
+                        MessageRowView(message: message)
+                            .id(message.id)
+                    }
+
+                    if isCompacting {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("正在压缩上下文...")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 6)
+                    }
+
+                    Color.clear
+                        .frame(height: 1)
+                        .id("bottom-anchor")
+                }
+                .frame(maxWidth: TauTheme.Layout.messageMaxWidth, alignment: .leading)
+                .padding(.horizontal, 28)
+                .padding(.vertical, 20)
+                .frame(maxWidth: .infinity, alignment: .center)
+            }
+            .onChange(of: messages.count) { _, _ in
+                withAnimation(.easeOut(duration: 0.18)) {
+                    proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                }
+            }
+            .onChange(of: messages.last?.blocks.count) { _, _ in
+                if isStreaming {
+                    proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                }
+            }
+            .onChange(of: lastMessageContentSignature) { _, _ in
+                if isStreaming {
+                    proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                }
+            }
+        }
+    }
+
+    private var lastMessageContentSignature: Int {
+        guard let last = messages.last else { return 0 }
+        return last.blocks.reduce(0) { acc, block in
+            switch block {
+            case .text(_, let t): return acc ^ t.count
+            case .thinking(_, let t, _): return acc ^ (t.count * 31)
+            case .toolCall(let item): return acc ^ (item.outputText.count * 17 + item.argsText.count)
+            case .image: return acc ^ 7
+            }
+        }
+    }
+}
+
+private struct MessageRowView: View {
+    let message: ChatMessage
+
+    var body: some View {
+        if message.role == .user {
+            userView
+        } else {
+            assistantView
+        }
+    }
+
+    private var userView: some View {
+        HStack {
+            Spacer(minLength: 80)
+            VStack(alignment: .trailing, spacing: 8) {
+                ForEach(message.blocks) { block in
+                    switch block {
+                    case .text(_, let text):
+                        Text(text)
+                            .font(.system(size: 14))
+                            .lineSpacing(3)
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(TauTheme.Colors.subtleSurface)
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14)
+                                    .stroke(TauTheme.Colors.border, lineWidth: 1)
+                            )
+                    case .image(_, let data, _):
+                        if let nsImage = NSImage(data: data) {
+                            Image(nsImage: nsImage)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(maxWidth: 260, maxHeight: 200)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .stroke(TauTheme.Colors.border, lineWidth: 1)
+                                )
+                        }
+                    default:
+                        EmptyView()
+                    }
+                }
+            }
+        }
+    }
+
+    private var assistantView: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(message.blocks) { block in
+                switch block {
+                case .thinking(_, let text, let thinkingStreaming):
+                    ThinkingBlockView(text: text, isStreaming: thinkingStreaming)
+                case .toolCall(let item):
+                    ToolCallCardView(item: item)
+                case .text(_, let text):
+                    MarkdownBlockView(text: text)
+                case .image(_, let data, _):
+                    if let nsImage = NSImage(data: data) {
+                        Image(nsImage: nsImage)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: 320, maxHeight: 240)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                }
+            }
+
+            if message.isStreaming && message.blocks.isEmpty {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("思考中...")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let err = message.errorMessage, !err.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(TauTheme.Colors.danger)
+                    Text(err)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(TauTheme.Colors.danger)
+                        .textSelection(.enabled)
+                }
+                .padding(10)
+                .background(TauTheme.Colors.danger.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+
+            if !message.isStreaming, let usage = message.usage, usage.totalTokens > 0 {
+                HStack(spacing: 10) {
+                    Text("\(usage.totalTokens) tokens")
+                    if usage.totalCost > 0 {
+                        Text(String(format: "$%.4f", usage.totalCost))
+                    }
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(TauTheme.Colors.tertiaryText)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct ThinkingBlockView: View {
+    let text: String
+    let isStreaming: Bool
+    @State private var isExpanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    if isStreaming {
+                        ProgressView()
+                            .controlSize(.mini)
+                    } else {
+                        Image(systemName: "brain")
+                            .font(.system(size: 11))
+                    }
+                    Text(isStreaming ? "深度思考中..." : "已深度思考")
+                        .font(.system(size: 12, weight: .medium))
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10))
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(TauTheme.Colors.subtleSurface)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded || isStreaming {
+                Text(text)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                    .lineSpacing(3)
+                    .textSelection(.enabled)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(TauTheme.Colors.subtleSurface.opacity(0.6))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(TauTheme.Colors.border, lineWidth: 1)
+                    )
+            }
+        }
+    }
+}
+
+private struct ToolCallCardView: View {
+    let item: ToolCallItem
+    @State private var isExpanded = false
+
+    private var iconName: String {
+        switch item.toolName {
+        case "bash": return "terminal"
+        case "read": return "doc.text"
+        case "edit": return "pencil.line"
+        case "write": return "square.and.pencil"
+        default: return "wrench.and.screwdriver"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    if item.isRunning {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Image(systemName: item.isError ? "xmark.circle.fill" : "checkmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(item.isError ? TauTheme.Colors.danger : TauTheme.Colors.success)
+                    }
+
+                    Image(systemName: iconName)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+
+                    Text(item.toolName)
+                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(TauTheme.Colors.primaryText)
+
+                    if !item.argsSummary.isEmpty {
+                        Text(item.argsSummary)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+
+                    Spacer()
+
+                    if let ms = item.durationMs {
+                        Text(ms >= 1000 ? String(format: "%.1fs", Double(ms) / 1000.0) : "\(ms)ms")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(TauTheme.Colors.tertiaryText)
+                    }
+
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    if !item.argsText.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("参数")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            ScrollView(.horizontal, showsIndicators: true) {
+                                Text(item.argsText)
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .textSelection(.enabled)
+                            }
+                            .frame(maxHeight: 140)
+                        }
+                    }
+
+                    if !item.outputText.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("输出")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(item.isError ? TauTheme.Colors.danger : .secondary)
+                            ScrollView([.vertical, .horizontal], showsIndicators: true) {
+                                Text(item.outputText)
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(item.isError ? TauTheme.Colors.danger : TauTheme.Colors.primaryText)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .frame(maxHeight: 220)
+                        }
+                    }
+                }
+                .padding(12)
+                .background(TauTheme.Colors.subtleSurface.opacity(0.45))
+            }
+        }
+        .background(TauTheme.Colors.cardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(item.isError ? TauTheme.Colors.danger.opacity(0.4) : TauTheme.Colors.border, lineWidth: 1)
+        )
+    }
+}
