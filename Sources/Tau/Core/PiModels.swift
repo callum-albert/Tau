@@ -197,6 +197,25 @@ struct PendingImageAttachment: Identifiable, Equatable, Sendable {
     }
 }
 
+struct PendingFileAttachment: Identifiable, Equatable, Sendable {
+    let id: String
+    let filename: String
+    let path: String
+    let displayPath: String
+
+    var iconName: String {
+        let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
+        switch ext {
+        case "pdf": return "doc.richtext"
+        case "swift", "ts", "tsx", "js", "py", "rs", "go", "c", "cpp", "h": return "doc.text"
+        case "md", "txt": return "doc.plaintext"
+        case "json", "yaml", "yml", "toml": return "curlybraces"
+        case "zip", "tar", "gz": return "doc.zipper"
+        default: return "doc"
+        }
+    }
+}
+
 // MARK: - Extension UI Subprotocol
 
 struct ExtensionUIRequest: Identifiable, Sendable {

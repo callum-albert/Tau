@@ -39,8 +39,13 @@ final class TauStore {
     var messages: [ChatMessage] = []
     var composerText: String = ""
     var pendingAttachments: [PendingImageAttachment] = []
+    var pendingFileAttachments: [PendingFileAttachment] = []
     var queuedSteering: [String] = []
     var queuedFollowUp: [String] = []
+
+    private let savedProviderKey = "tau.preferredProvider"
+    private let savedModelIdKey = "tau.preferredModelId"
+    private let savedThinkingKey = "tau.preferredThinkingLevel"
 
     // Extension UI
     var activeDialogRequest: ExtensionUIRequest?
@@ -172,6 +177,7 @@ final class TauStore {
                 sessionPath: sessionFile
             )
             isConnected = true
+            await applySavedModelAndThinkingIfNeeded()
             await syncStateAndMessages()
             await loadModelsAndCommands()
         } catch {
@@ -232,19 +238,29 @@ final class TauStore {
 
     func sendPrompt(streamingBehavior: String? = nil) {
         let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !pendingAttachments.isEmpty else { return }
+        guard !trimmed.isEmpty || !pendingAttachments.isEmpty || !pendingFileAttachments.isEmpty else { return }
 
-        let textToSend = trimmed
+        let fileRefs = pendingFileAttachments.map { "@\($0.displayPath)" }.joined(separator: " ")
+        let combinedMessage: String
+        if fileRefs.isEmpty {
+            combinedMessage = trimmed
+        } else if trimmed.isEmpty {
+            combinedMessage = fileRefs
+        } else {
+            combinedMessage = "\(fileRefs)\n\(trimmed)"
+        }
+
         let attachmentsToSend = pendingAttachments
         composerText = ""
         pendingAttachments = []
+        pendingFileAttachments = []
 
         if !isEphemeral {
             sessionStore.addWorkspacePath(currentWorkspacePath)
         }
 
         Task {
-            var payload: [String: Any] = ["message": textToSend]
+            var payload: [String: Any] = ["message": combinedMessage]
             if !attachmentsToSend.isEmpty {
                 payload["images"] = attachmentsToSend.map { att in
                     [
@@ -282,6 +298,13 @@ final class TauStore {
     }
 
     func selectModel(_ model: PiModelInfo) {
+        UserDefaults.standard.set(model.provider, forKey: savedProviderKey)
+        UserDefaults.standard.set(model.id, forKey: savedModelIdKey)
+        var snap = ExtensionManager.shared.loadSettings()
+        snap.defaultProvider = model.provider
+        snap.defaultModel = model.id
+        try? ExtensionManager.shared.saveSettings(snap)
+
         Task {
             do {
                 let resp = try await rpcClient.sendCommand("set_model", payload: [
@@ -298,6 +321,11 @@ final class TauStore {
     }
 
     func selectThinkingLevel(_ level: String) {
+        UserDefaults.standard.set(level, forKey: savedThinkingKey)
+        var snap = ExtensionManager.shared.loadSettings()
+        snap.defaultThinkingLevel = level
+        try? ExtensionManager.shared.saveSettings(snap)
+
         Task {
             do {
                 _ = try await rpcClient.sendCommand("set_thinking_level", payload: ["level": level])
@@ -305,6 +333,20 @@ final class TauStore {
             } catch {
                 addToast("切换思考深度失败: \(error.localizedDescription)", level: "error")
             }
+        }
+    }
+
+    private func applySavedModelAndThinkingIfNeeded() async {
+        if let provider = UserDefaults.standard.string(forKey: savedProviderKey),
+           let modelId = UserDefaults.standard.string(forKey: savedModelIdKey),
+           !provider.isEmpty, !modelId.isEmpty {
+            _ = try? await rpcClient.sendCommand("set_model", payload: [
+                "provider": provider,
+                "modelId": modelId
+            ])
+        }
+        if let level = UserDefaults.standard.string(forKey: savedThinkingKey), !level.isEmpty {
+            _ = try? await rpcClient.sendCommand("set_thinking_level", payload: ["level": level])
         }
     }
 
@@ -359,8 +401,16 @@ final class TauStore {
                 let displayPath = url.path.hasPrefix(prefix)
                     ? String(url.path.dropFirst(prefix.count))
                     : url.path
-                let sep = composerText.isEmpty || composerText.hasSuffix(" ") || composerText.hasSuffix("\n") ? "" : " "
-                composerText += "\(sep)@\(displayPath) "
+                if !pendingFileAttachments.contains(where: { $0.path == url.path }) {
+                    pendingFileAttachments.append(
+                        PendingFileAttachment(
+                            id: UUID().uuidString,
+                            filename: url.lastPathComponent,
+                            path: url.path,
+                            displayPath: displayPath
+                        )
+                    )
+                }
             }
         }
     }

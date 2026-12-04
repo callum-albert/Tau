@@ -10,7 +10,9 @@ struct ComposerView: View {
     @State private var textHeight: CGFloat = 24
 
     private var canSend: Bool {
-        !store.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !store.pendingAttachments.isEmpty
+        !store.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        || !store.pendingAttachments.isEmpty
+        || !store.pendingFileAttachments.isEmpty
     }
 
     private var matchingSlashCommands: [PiCommandInfo] {
@@ -102,8 +104,8 @@ struct ComposerView: View {
 
             // Compact Image-3 style composer card
             VStack(alignment: .leading, spacing: 6) {
-                // Image attachments preview strip
-                if !store.pendingAttachments.isEmpty {
+                // Image & File attachments thumbnail strip (Image-2 style)
+                if !store.pendingAttachments.isEmpty || !store.pendingFileAttachments.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(store.pendingAttachments) { att in
@@ -114,6 +116,10 @@ struct ComposerView: View {
                                             .aspectRatio(contentMode: .fill)
                                             .frame(width: 48, height: 48)
                                             .clipShape(RoundedRectangle(cornerRadius: 8))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 8)
+                                                    .stroke(TauTheme.Colors.border, lineWidth: 1)
+                                            )
                                     }
                                     Button {
                                         store.pendingAttachments.removeAll { $0.id == att.id }
@@ -126,8 +132,42 @@ struct ComposerView: View {
                                     .offset(x: 4, y: -4)
                                 }
                             }
+
+                            ForEach(store.pendingFileAttachments) { file in
+                                ZStack(alignment: .topTrailing) {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: file.iconName)
+                                            .font(.system(size: 15))
+                                            .foregroundStyle(TauTheme.Colors.accent)
+                                        Text(file.filename)
+                                            .font(.system(size: 11.5, weight: .medium))
+                                            .foregroundStyle(TauTheme.Colors.primaryText)
+                                            .lineLimit(1)
+                                            .frame(maxWidth: 130, alignment: .leading)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .frame(height: 48)
+                                    .background(TauTheme.Colors.subtleSurface)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .stroke(TauTheme.Colors.border, lineWidth: 1)
+                                    )
+
+                                    Button {
+                                        store.pendingFileAttachments.removeAll { $0.id == file.id }
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(.white, Color.black.opacity(0.65))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .offset(x: 4, y: -4)
+                                }
+                            }
                         }
-                        .padding(.top, 2)
+                        .padding(.top, 4)
+                        .padding(.trailing, 4)
                     }
                 }
 
@@ -149,6 +189,9 @@ struct ComposerView: View {
                             data: imageData
                         )
                         store.pendingAttachments.append(att)
+                    },
+                    onDropURLs: { urls in
+                        store.attachFilesOrImages(urls: urls)
                     }
                 )
                 .frame(height: min(max(textHeight, 24), 128))
@@ -314,8 +357,8 @@ struct WorkspacePickerButton: View {
             .padding(.vertical, 4)
             .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .fixedSize()
     }
 }
@@ -376,11 +419,9 @@ struct ModelAndThinkingPickerButton: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(TauTheme.Colors.primaryText)
                     .lineLimit(1)
-                if store.state.thinkingLevel != "off" {
-                    Text(thinkingLabel)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                }
+                Text(thinkingLabel)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9))
                     .foregroundStyle(.secondary)
@@ -389,8 +430,8 @@ struct ModelAndThinkingPickerButton: View {
             .padding(.vertical, 4)
             .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .fixedSize()
     }
 }
@@ -427,6 +468,7 @@ struct NativePromptTextView: NSViewRepresentable {
     var placeholder: String
     var onSubmit: () -> Void
     var onPasteImage: (Data, String) -> Void
+    var onDropURLs: ([URL]) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -443,6 +485,7 @@ struct NativePromptTextView: NSViewRepresentable {
         textView.delegate = context.coordinator
         textView.onSubmit = onSubmit
         textView.onPasteImage = onPasteImage
+        textView.onDropURLs = onDropURLs
         textView.placeholderText = placeholder
         textView.isRichText = false
         textView.allowsUndo = true
@@ -455,6 +498,7 @@ struct NativePromptTextView: NSViewRepresentable {
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
         textView.textContainerInset = NSSize(width: 0, height: 2)
+        textView.registerForDraggedTypes([.fileURL, .png, .tiff])
 
         scrollView.documentView = textView
         DispatchQueue.main.async {
@@ -480,6 +524,7 @@ struct NativePromptTextView: NSViewRepresentable {
         }
         textView.onSubmit = onSubmit
         textView.onPasteImage = onPasteImage
+        textView.onDropURLs = onDropURLs
     }
 
     @MainActor
@@ -510,7 +555,38 @@ struct NativePromptTextView: NSViewRepresentable {
 private final class TauPromptNSTextView: NSTextView {
     var onSubmit: (() -> Void)?
     var onPasteImage: ((Data, String) -> Void)?
+    var onDropURLs: (([URL]) -> Void)?
     var placeholderText: String = ""
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let pb = sender.draggingPasteboard
+        if pb.canReadObject(forClasses: [NSURL.self], options: nil)
+            || pb.data(forType: .png) != nil
+            || pb.data(forType: .tiff) != nil {
+            return .copy
+        }
+        return super.draggingEntered(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let pb = sender.draggingPasteboard
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty {
+            onDropURLs?(urls)
+            return true
+        }
+        if let pngData = pb.data(forType: .png) {
+            onPasteImage?(pngData, "image/png")
+            return true
+        }
+        if let tiffData = pb.data(forType: .tiff),
+           let rep = NSBitmapImageRep(data: tiffData),
+           let pngData = rep.representation(using: .png, properties: [:]) {
+            onPasteImage?(pngData, "image/png")
+            return true
+        }
+        return super.performDragOperation(sender)
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
