@@ -22,6 +22,7 @@ final class TauStore {
     var currentWorkspacePath: String
     var activeSessionFile: String?
     var isEphemeral: Bool = false
+    var isSwitchingSession: Bool = false
 
     // Runtime & RPC State
     private let rpcClient = PiRPCClient()
@@ -55,9 +56,11 @@ final class TauStore {
     var toasts: [ToastNotification] = []
     var windowTitle: String?
 
-    // Streaming tracking
+    // Streaming & session switching tracking
     private var streamingMessageId: String?
     private var streamingBlocksByIndex: [Int: ChatBlock] = [:]
+    private var sessionSwitchTask: Task<Void, Never>?
+    private var sessionMessageCache: [String: [ChatMessage]] = [:]
 
     init() {
         let saved = sessionStore.savedWorkspacePaths()
@@ -119,12 +122,60 @@ final class TauStore {
     }
 
     func openSession(_ item: SessionItem) {
+        let sameWorkspace = (item.cwd == currentWorkspacePath)
         destination = .chat
         currentWorkspacePath = item.cwd
         activeSessionFile = item.filePath
         isEphemeral = false
-        Task {
-            await startSession(workspacePath: item.cwd, sessionFile: item.filePath)
+        isSwitchingSession = true
+
+        // Cancel any in-flight switch so fast clicks never race
+        sessionSwitchTask?.cancel()
+
+        // 1) Instant UI update from in-memory cache if available
+        if let cached = sessionMessageCache[item.filePath], !cached.isEmpty {
+            self.messages = cached
+        }
+
+        let targetFile = item.filePath
+        let targetCwd = item.cwd
+
+        sessionSwitchTask = Task {
+            // 2) Fast local JSONL pre-load if not cached yet (renders in <5ms before RPC completes)
+            if sessionMessageCache[targetFile] == nil {
+                let localMsgs = await Task.detached(priority: .userInitiated) {
+                    Self.parseLocalSessionMessages(at: targetFile)
+                }.value
+                if Task.isCancelled || self.activeSessionFile != targetFile { return }
+                if !localMsgs.isEmpty {
+                    self.sessionMessageCache[targetFile] = localMsgs
+                    self.messages = localMsgs
+                }
+            }
+
+            if Task.isCancelled || self.activeSessionFile != targetFile { return }
+
+            if sameWorkspace && rpcClient.isRunning {
+                do {
+                    _ = try await rpcClient.sendCommand("switch_session", payload: ["sessionPath": targetFile])
+                    if Task.isCancelled || self.activeSessionFile != targetFile { return }
+                    streamingMessageId = nil
+                    streamingBlocksByIndex = [:]
+                    statusEntries = [:]
+                    aboveEditorWidgets = [:]
+                    belowEditorWidgets = [:]
+                    await syncStateAndMessages()
+                    isSwitchingSession = false
+                    return
+                } catch {
+                    // Fallback to full restart if switch_session fails
+                }
+            }
+            if Task.isCancelled || self.activeSessionFile != targetFile { return }
+            await startSession(workspacePath: targetCwd, sessionFile: targetFile)
+            if self.activeSessionFile == targetFile {
+                isSwitchingSession = false
+            }
         }
     }
 
@@ -154,7 +205,11 @@ final class TauStore {
     private func startSession(workspacePath: String, sessionFile: String?) async {
         connectionError = nil
         isConnected = false
-        messages = []
+        // Only clear messages immediately when explicitly opening an empty/new session;
+        // when opening an existing session, keep previous content until new messages arrive to avoid flashing the home view.
+        if sessionFile == nil {
+            messages = []
+        }
         streamingMessageId = nil
         streamingBlocksByIndex = [:]
         statusEntries = [:]
@@ -197,7 +252,11 @@ final class TauStore {
             let msgResp = try await rpcClient.sendCommand("get_messages")
             if let data = msgResp["data"]?.objectValue,
                let rawMessages = data["messages"]?.arrayValue {
-                self.messages = reconstructMessages(from: rawMessages)
+                let parsed = reconstructMessages(from: rawMessages)
+                self.messages = parsed
+                if let file = activeSessionFile {
+                    self.sessionMessageCache[file] = parsed
+                }
             }
         } catch {
             // Non-fatal if shutting down
@@ -238,7 +297,14 @@ final class TauStore {
 
     func sendPrompt(streamingBehavior: String? = nil) {
         let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !pendingAttachments.isEmpty || !pendingFileAttachments.isEmpty else { return }
+
+        // If streaming and input is empty, pressing Enter promotes queued follow-up messages to immediate steer
+        if trimmed.isEmpty && pendingAttachments.isEmpty && pendingFileAttachments.isEmpty {
+            if state.isStreaming && !queuedFollowUp.isEmpty {
+                promoteQueuedFollowUpsToSteer()
+            }
+            return
+        }
 
         let fileRefs = pendingFileAttachments.map { "@\($0.displayPath)" }.joined(separator: " ")
         let combinedMessage: String
@@ -274,13 +340,77 @@ final class TauStore {
                 }
             }
             if state.isStreaming {
-                payload["streamingBehavior"] = streamingBehavior ?? "steer"
+                // Default to followUp (wait in floating queue above composer); Cmd+Enter or ↑ sends as steer
+                payload["streamingBehavior"] = streamingBehavior ?? "followUp"
             }
 
             do {
                 _ = try await rpcClient.sendCommand("prompt", payload: payload)
             } catch {
                 addToast("发送失败: \(error.localizedDescription)", level: "error")
+            }
+        }
+    }
+
+    func promoteQueuedFollowUpsToSteer() {
+        Task {
+            let itemsToSend: [String]
+            if let cleared = try? await rpcClient.sendCommand("clear_queue"),
+               let data = cleared["data"]?.objectValue {
+                let followUp = data["followUp"]?.arrayValue?.compactMap { $0.stringValue } ?? []
+                itemsToSend = followUp.isEmpty ? queuedFollowUp : followUp
+            } else {
+                itemsToSend = queuedFollowUp
+            }
+            queuedFollowUp = []
+            for msg in itemsToSend where !msg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                _ = try? await rpcClient.sendCommand("steer", payload: ["message": msg])
+            }
+        }
+    }
+
+    func sendQueuedItemImmediately(at index: Int) {
+        guard index >= 0 && index < queuedFollowUp.count else { return }
+        let target = queuedFollowUp[index]
+        Task {
+            if let cleared = try? await rpcClient.sendCommand("clear_queue"),
+               let data = cleared["data"]?.objectValue {
+                var followUp = data["followUp"]?.arrayValue?.compactMap { $0.stringValue } ?? []
+                if index < followUp.count {
+                    followUp.remove(at: index)
+                }
+                _ = try? await rpcClient.sendCommand("steer", payload: ["message": target])
+                for remaining in followUp {
+                    _ = try? await rpcClient.sendCommand("follow_up", payload: ["message": remaining])
+                }
+            } else {
+                queuedFollowUp.remove(at: index)
+                _ = try? await rpcClient.sendCommand("steer", payload: ["message": target])
+            }
+        }
+    }
+
+    func editQueuedItem(at index: Int) {
+        guard index >= 0 && index < queuedFollowUp.count else { return }
+        let target = queuedFollowUp[index]
+        composerText = target
+        removeQueuedItem(at: index)
+    }
+
+    func removeQueuedItem(at index: Int) {
+        guard index >= 0 && index < queuedFollowUp.count else { return }
+        Task {
+            if let cleared = try? await rpcClient.sendCommand("clear_queue"),
+               let data = cleared["data"]?.objectValue {
+                var followUp = data["followUp"]?.arrayValue?.compactMap { $0.stringValue } ?? []
+                if index < followUp.count {
+                    followUp.remove(at: index)
+                }
+                for remaining in followUp {
+                    _ = try? await rpcClient.sendCommand("follow_up", payload: ["message": remaining])
+                }
+            } else {
+                queuedFollowUp.remove(at: index)
             }
         }
     }
@@ -956,5 +1086,107 @@ final class TauStore {
             if let cmd = args["command"]?.stringValue { return cmd }
             return ""
         }
+    }
+
+    /// Fast, non-blocking local JSONL parser for instant session switch preview before RPC sync finishes.
+    nonisolated static func parseLocalSessionMessages(at path: String) -> [ChatMessage] {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+              let rawText = String(data: data, encoding: .utf8) else {
+            return []
+        }
+
+        var result: [ChatMessage] = []
+        var toolOutputsById: [String: (String, Bool)] = [:]
+        var rawMessages: [[String: Any]] = []
+
+        for line in rawText.split(separator: "\n", omittingEmptySubsequences: true) {
+            guard let lineData = line.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                  obj["type"] as? String == "message",
+                  let msg = obj["message"] as? [String: Any] else {
+                continue
+            }
+            rawMessages.append(msg)
+            if msg["role"] as? String == "toolResult",
+               let callId = msg["toolCallId"] as? String {
+                let isErr = (msg["isError"] as? Bool) ?? false
+                var textOut = ""
+                if let content = msg["content"] as? [[String: Any]] {
+                    textOut = content.compactMap { ($0["type"] as? String == "text") ? ($0["text"] as? String) : nil }.joined(separator: "\n")
+                }
+                toolOutputsById[callId] = (textOut, isErr)
+            }
+        }
+
+        for msg in rawMessages {
+            let roleStr = msg["role"] as? String ?? ""
+            if roleStr == "system" || roleStr == "toolResult" { continue }
+            let role: ChatRole = (roleStr == "user") ? .user : .assistant
+
+            var blocks: [ChatBlock] = []
+            if let str = msg["content"] as? String, !str.isEmpty {
+                blocks.append(.text(id: UUID().uuidString, text: str))
+            } else if let arr = msg["content"] as? [[String: Any]] {
+                for item in arr {
+                    switch item["type"] as? String ?? "" {
+                    case "text":
+                        if let t = item["text"] as? String, !t.isEmpty {
+                            blocks.append(.text(id: UUID().uuidString, text: t))
+                        }
+                    case "thinking":
+                        if let t = item["thinking"] as? String, !t.isEmpty {
+                            blocks.append(.thinking(id: UUID().uuidString, text: t, isStreaming: false))
+                        }
+                    case "toolCall":
+                        let callId = item["id"] as? String ?? UUID().uuidString
+                        let name = item["name"] as? String ?? "tool"
+                        let argsDict = item["arguments"] as? [String: Any]
+                        let summary = (argsDict?["command"] as? String)
+                            ?? (argsDict?["path"] as? String)
+                            ?? (argsDict?["query"] as? String)
+                            ?? ""
+                        let argsText: String = {
+                            guard let argsDict,
+                                  let d = try? JSONSerialization.data(withJSONObject: argsDict, options: [.prettyPrinted, .sortedKeys]),
+                                  let s = String(data: d, encoding: .utf8) else { return "" }
+                            return s
+                        }()
+                        let output = toolOutputsById[callId]
+                        let tc = ToolCallItem(
+                            id: callId,
+                            toolName: name,
+                            argsText: argsText,
+                            argsSummary: summary,
+                            outputText: output?.0 ?? "",
+                            isError: output?.1 ?? false,
+                            isRunning: false
+                        )
+                        blocks.append(.toolCall(tc))
+                    default:
+                        break
+                    }
+                }
+            }
+
+            let ts: Date = {
+                if let ms = msg["timestamp"] as? Double {
+                    return Date(timeIntervalSince1970: ms / 1000.0)
+                }
+                return Date()
+            }()
+
+            result.append(ChatMessage(
+                id: UUID().uuidString,
+                role: role,
+                blocks: blocks,
+                timestamp: ts,
+                completedAt: ts,
+                isStreaming: false,
+                usage: nil,
+                errorMessage: msg["errorMessage"] as? String
+            ))
+        }
+
+        return result
     }
 }

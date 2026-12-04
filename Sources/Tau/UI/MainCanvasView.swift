@@ -160,7 +160,7 @@ struct MainCanvasView: View {
 
     @ViewBuilder
     private var chatBody: some View {
-        if store.messages.isEmpty {
+        if store.messages.isEmpty && !store.isSwitchingSession {
             // DeepSeek Harness inspired centered empty state
             VStack(spacing: 24) {
                 Spacer()
@@ -181,13 +181,25 @@ struct MainCanvasView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: 0) {
-                MessageListView(
-                    messages: store.messages,
-                    isStreaming: store.state.isStreaming,
-                    isCompacting: store.state.isCompacting,
-                    fontSize: CGFloat(fontSize),
-                    maxWidth: chatMaxWidth
-                )
+                if store.messages.isEmpty && store.isSwitchingSession {
+                    VStack {
+                        Spacer()
+                        ProgressView()
+                            .controlSize(.regular)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    MessageListView(
+                        sessionKey: store.activeSessionFile ?? "new",
+                        messages: store.messages,
+                        isStreaming: store.state.isStreaming,
+                        isCompacting: store.state.isCompacting,
+                        fontSize: CGFloat(fontSize),
+                        maxWidth: chatMaxWidth
+                    )
+                    .id(store.activeSessionFile ?? "new")
+                }
 
                 ComposerView(store: store, showInlineSelectors: false, maxWidth: min(chatMaxWidth, 820))
                     .padding(.horizontal, 28)

@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 
 struct MessageListView: View {
+    let sessionKey: String
     let messages: [ChatMessage]
     let isStreaming: Bool
     let isCompacting: Bool
@@ -10,25 +11,62 @@ struct MessageListView: View {
 
     @State private var isNearBottom = true
     @State private var lastAutoScrollTime: Date = .distantPast
+    @State private var activeTurnId: String?
+    @State private var hoveredTurnId: String?
 
     private var displayEntries: [DisplayEntry] {
         DisplayEntry.group(messages: messages, globalStreaming: isStreaming)
     }
 
+    private var userTurns: [(id: String, title: String, replyPreview: String)] {
+        let entries = displayEntries
+        var turns: [(id: String, title: String, replyPreview: String)] = []
+        for idx in entries.indices {
+            guard case .user(let msg) = entries[idx] else { continue }
+            let userText = msg.blocks.compactMap { block -> String? in
+                if case .text(_, let t) = block { return t }
+                return nil
+            }
+            .joined(separator: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            var replyText = ""
+            if idx + 1 < entries.count, case .assistantRun(let run) = entries[idx + 1] {
+                replyText = run.finalBlocks.compactMap { block -> String? in
+                    if case .text(_, let t) = block { return t }
+                    return nil
+                }
+                .joined(separator: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+
+            turns.append((
+                id: entries[idx].id,
+                title: userText.isEmpty ? "消息" : String(userText.prefix(48)),
+                replyPreview: String(replyText.prefix(120))
+            ))
+        }
+        return turns
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
-                    ForEach(displayEntries) { entry in
-                        switch entry {
-                        case .user(let msg):
-                            MessageRowView(message: msg, fontSize: fontSize)
-                                .id(msg.id)
-                        case .assistantRun(let run):
-                            AssistantRunView(run: run, fontSize: fontSize)
-                                .id(run.id)
+            ZStack(alignment: .trailing) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        ForEach(displayEntries) { entry in
+                            switch entry {
+                            case .user(let msg):
+                                MessageRowView(message: msg, fontSize: fontSize)
+                                    .onAppear {
+                                        activeTurnId = entry.id
+                                    }
+                            case .assistantRun(let run):
+                                AssistantRunView(run: run, fontSize: fontSize)
+                            }
                         }
-                    }
 
                     if isCompacting {
                         HStack(spacing: 8) {
@@ -53,21 +91,53 @@ struct MessageListView: View {
                 .padding(.bottom, 8)
                 .frame(maxWidth: .infinity, alignment: .center)
             }
-            .overlay(alignment: .bottom) {
-                LinearGradient(
-                    colors: [
-                        TauTheme.Colors.canvasBackground.opacity(0),
-                        TauTheme.Colors.canvasBackground
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 22)
-                .allowsHitTesting(false)
+            .defaultScrollAnchor(.bottom)
+                .overlay(alignment: .bottom) {
+                    LinearGradient(
+                        colors: [
+                            TauTheme.Colors.canvasBackground.opacity(0),
+                            TauTheme.Colors.canvasBackground
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 22)
+                    .allowsHitTesting(false)
+                }
+
+                if userTurns.count >= 2 {
+                    TurnNavigatorRail(
+                        turns: userTurns,
+                        activeTurnId: activeTurnId ?? userTurns.last?.id,
+                        hoveredTurnId: $hoveredTurnId,
+                        onSelect: { turnId in
+                            activeTurnId = turnId
+                            isNearBottom = (turnId == userTurns.last?.id)
+                            withAnimation(.easeInOut(duration: 0.25)) {
+                                proxy.scrollTo(turnId, anchor: .top)
+                            }
+                        }
+                    )
+                    .padding(.trailing, 12)
+                }
             }
-            .onChange(of: messages.count) { _, _ in
+            .onChange(of: sessionKey) { _, _ in
                 isNearBottom = true
-                withAnimation(.easeOut(duration: 0.18)) {
+                activeTurnId = userTurns.last?.id
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                }
+            }
+            .onChange(of: messages.count) { oldCount, newCount in
+                guard newCount > 0 else { return }
+                isNearBottom = true
+                if oldCount > 0 && newCount - oldCount <= 2 {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                    }
+                } else {
                     proxy.scrollTo("bottom-anchor", anchor: .bottom)
                 }
             }
@@ -369,6 +439,69 @@ private struct RunElapsedTimerView: View {
         let mins = Int(seconds) / 60
         let secs = seconds.truncatingRemainder(dividingBy: 60)
         return String(format: "%dm %.1fs", mins, secs)
+    }
+}
+
+private struct TurnNavigatorRail: View {
+    let turns: [(id: String, title: String, replyPreview: String)]
+    let activeTurnId: String?
+    @Binding var hoveredTurnId: String?
+    let onSelect: (String) -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            if let hid = hoveredTurnId, let hovered = turns.first(where: { $0.id == hid }) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(hovered.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(TauTheme.Colors.primaryText)
+                        .lineLimit(1)
+
+                    if !hovered.replyPreview.isEmpty {
+                        Text(hovered.replyPreview)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
+                            .lineSpacing(2)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(width: 260, alignment: .leading)
+                .background(TauTheme.Colors.cardBackground.opacity(0.96))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(TauTheme.Colors.border, lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.18), radius: 14, y: 4)
+                .allowsHitTesting(false)
+            }
+
+            VStack(alignment: .trailing, spacing: 4) {
+                ForEach(turns, id: \.id) { turn in
+                    let isActive = (turn.id == activeTurnId)
+                    let isHovered = (turn.id == hoveredTurnId)
+                    Button {
+                        onSelect(turn.id)
+                    } label: {
+                        HStack {
+                            Spacer(minLength: 0)
+                            Capsule()
+                                .fill(isActive || isHovered ? TauTheme.Colors.primaryText : TauTheme.Colors.tertiaryText.opacity(0.55))
+                                .frame(width: isActive ? 22 : (isHovered ? 18 : 12), height: 2.5)
+                        }
+                        .frame(width: 28, height: 14)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hovering in
+                        hoveredTurnId = hovering ? turn.id : (hoveredTurnId == turn.id ? nil : hoveredTurnId)
+                    }
+                }
+            }
+            .padding(.vertical, 8)
+        }
     }
 }
 

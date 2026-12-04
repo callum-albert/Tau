@@ -98,34 +98,12 @@ private struct InlineMarkdownText: View {
     var color: Color = TauTheme.Colors.primaryText
 
     var body: some View {
-        let normalized = MathFormatter.normalizeInlineMath(content)
-        if let attr = try? AttributedString(
-            markdown: normalized,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        ) {
-            Text(styledInlineAttributedString(attr))
-                .font(.system(size: fontSize, weight: weight))
-                .lineSpacing(5)
-                .foregroundStyle(color)
-                .fixedSize(horizontal: false, vertical: true)
-        } else {
-            Text(normalized)
-                .font(.system(size: fontSize, weight: weight))
-                .lineSpacing(5)
-                .foregroundStyle(color)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func styledInlineAttributedString(_ input: AttributedString) -> AttributedString {
-        var out = input
-        for run in out.runs {
-            if let intent = run.inlinePresentationIntent, intent.contains(.code) {
-                out[run.range].font = .system(size: max(11.5, fontSize - 1), design: .monospaced)
-                out[run.range].backgroundColor = Color.primary.opacity(0.06)
-            }
-        }
-        return out
+        let rendered = InlineMathRenderer.render(content, fontSize: fontSize, weight: weight)
+        Text(rendered)
+            .font(.system(size: fontSize, weight: weight))
+            .lineSpacing(5)
+            .foregroundStyle(color)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -181,15 +159,33 @@ private struct CodeBlockCard: View {
     let language: String
     let code: String
     var fontSize: CGFloat = 12.5
+    @Environment(\.colorScheme) private var colorScheme
     @State private var copied = false
+    @State private var wrapLines = false
+
+    private var highlightedCode: AttributedString {
+        SyntaxHighlighter.highlight(code, language: language, isDark: colorScheme == .dark)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(language.isEmpty ? "code" : language)
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+            HStack(spacing: 12) {
+                Text(language.isEmpty ? "code" : language.lowercased())
+                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(.secondary)
                 Spacer()
+                Button {
+                    wrapLines.toggle()
+                } label: {
+                    Image(systemName: wrapLines ? "arrow.left.and.right.text.vertical" : "arrow.right.to.line")
+                        .font(.system(size: 12))
+                        .foregroundStyle(wrapLines ? TauTheme.Colors.accent : .secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(wrapLines ? "取消自动换行" : "自动换行")
+
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(code, forType: .string)
@@ -199,37 +195,120 @@ private struct CodeBlockCard: View {
                         copied = false
                     }
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 11))
-                        Text(copied ? "已复制" : "复制")
-                            .font(.system(size: 11))
-                    }
-                    .foregroundStyle(copied ? TauTheme.Colors.success : .secondary)
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 12))
+                        .foregroundStyle(copied ? TauTheme.Colors.success : .secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .help(copied ? "已复制" : "复制代码")
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(TauTheme.Colors.subtleSurface)
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
 
-            Divider()
-
-            ScrollView(.horizontal, showsIndicators: true) {
-                Text(code)
+            if wrapLines {
+                Text(highlightedCode)
                     .font(.system(size: fontSize, design: .monospaced))
-                    .foregroundStyle(TauTheme.Colors.primaryText)
-                    .padding(12)
+                    .lineSpacing(4)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 4)
+                    .padding(.bottom, 14)
                     .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                ScrollView(.horizontal, showsIndicators: true) {
+                    Text(highlightedCode)
+                        .font(.system(size: fontSize, design: .monospaced))
+                        .lineSpacing(4)
+                        .padding(.horizontal, 14)
+                        .padding(.top, 4)
+                        .padding(.bottom, 14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             }
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         }
-        .background(TauTheme.Colors.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .background(colorScheme == .dark ? Color(nsColor: NSColor(calibratedWhite: 0.11, alpha: 1)) : TauTheme.Colors.subtleSurface.opacity(0.65))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(TauTheme.Colors.border, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(TauTheme.Colors.border.opacity(0.75), lineWidth: 1)
         )
+    }
+}
+
+@MainActor
+private enum SyntaxHighlighter {
+    private static let cache: NSCache<NSString, NSAttributedString> = {
+        let c = NSCache<NSString, NSAttributedString>()
+        c.countLimit = 200
+        return c
+    }()
+
+    private static let keywordPattern = #"\b(?:def|class|import|from|as|for|in|if|elif|else|return|while|break|continue|pass|assert|with|try|except|finally|raise|yield|lambda|async|await|and|or|not|is|func|let|var|struct|enum|protocol|extension|switch|case|default|guard|defer|public|private|internal|fileprivate|open|static|final|override|mutating|throws|rethrows|new|void|int|long|double|float|bool|boolean|char|string|const|function|export|interface|type|implements|extends|package|fn|pub|impl|trait|match|mod|use|crate|mut|SELECT|FROM|WHERE|INSERT|UPDATE|DELETE|JOIN|ON|GROUP|BY|ORDER|LIMIT)\b"#
+    private static let literalPattern = #"\b(?:True|False|None|true|false|null|nil|undefined|self|this|super)\b|\b\d+(?:\.\d+)?\b"#
+    private static let funcPattern = #"\b([A-Za-z_][A-Za-z0-9_]*)\s*(?=\()"#
+    private static let stringPattern = #"\"\"\"[\s\S]*?\"\"\"|'''[\s\S]*?'''|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`"#
+    private static let commentPattern = #"//[^\n]*|#[^\n]*|/\*[\s\S]*?\*/"#
+
+    static func highlight(_ code: String, language: String, isDark: Bool) -> AttributedString {
+        let key = "\(isDark ? 1 : 0)|\(language)|\(code)" as NSString
+        if let cached = cache.object(forKey: key) {
+            return AttributedString(cached)
+        }
+
+        let baseColor = isDark
+            ? NSColor(red: 0.86, green: 0.88, blue: 0.92, alpha: 1)
+            : NSColor(red: 0.14, green: 0.16, blue: 0.20, alpha: 1)
+        let keywordColor = isDark
+            ? NSColor(red: 0.82, green: 0.56, blue: 0.90, alpha: 1)
+            : NSColor(red: 0.65, green: 0.15, blue: 0.64, alpha: 1)
+        let funcColor = isDark
+            ? NSColor(red: 0.44, green: 0.69, blue: 0.96, alpha: 1)
+            : NSColor(red: 0.18, green: 0.44, blue: 0.85, alpha: 1)
+        let stringColor = isDark
+            ? NSColor(red: 0.60, green: 0.78, blue: 0.52, alpha: 1)
+            : NSColor(red: 0.22, green: 0.56, blue: 0.24, alpha: 1)
+        let literalColor = isDark
+            ? NSColor(red: 0.54, green: 0.73, blue: 0.95, alpha: 1)
+            : NSColor(red: 0.72, green: 0.42, blue: 0.04, alpha: 1)
+        let commentColor = isDark
+            ? NSColor(red: 0.50, green: 0.54, blue: 0.60, alpha: 1)
+            : NSColor(red: 0.52, green: 0.55, blue: 0.60, alpha: 1)
+
+        let attr = NSMutableAttributedString(
+            string: code,
+            attributes: [.foregroundColor: baseColor]
+        )
+        let fullRange = NSRange(location: 0, length: (code as NSString).length)
+
+        // Apply in priority order (later overwrites earlier so comments/strings win over keywords inside them)
+        apply(funcPattern, group: 1, color: funcColor, to: attr, in: code, range: fullRange)
+        apply(keywordPattern, group: 0, color: keywordColor, to: attr, in: code, range: fullRange)
+        apply(literalPattern, group: 0, color: literalColor, to: attr, in: code, range: fullRange)
+        apply(stringPattern, group: 0, color: stringColor, to: attr, in: code, range: fullRange)
+        apply(commentPattern, group: 0, color: commentColor, to: attr, in: code, range: fullRange)
+
+        cache.setObject(attr, forKey: key)
+        return AttributedString(attr)
+    }
+
+    private static func apply(
+        _ pattern: String,
+        group: Int,
+        color: NSColor,
+        to attr: NSMutableAttributedString,
+        in source: String,
+        range: NSRange
+    ) {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
+        for match in regex.matches(in: source, range: range) {
+            let r = match.range(at: group)
+            if r.location != NSNotFound && r.length > 0 {
+                attr.addAttribute(.foregroundColor, value: color, range: r)
+            }
+        }
     }
 }
 
@@ -511,7 +590,14 @@ private enum KaTeXHeightCache {
     static var heights: [String: CGFloat] = [:]
 }
 
+@MainActor
+private enum KaTeXImageCache {
+    static var images: [String: NSImage] = [:]
+}
+
 private final class NonScrollingWKWebView: WKWebView {
+    override var acceptsFirstResponder: Bool { false }
+
     override func scrollWheel(with event: NSEvent) {
         if abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) {
             nextResponder?.scrollWheel(with: event)
@@ -528,12 +614,14 @@ private struct KaTeXMathBlockView: View {
     let fontSize: CGFloat
     @Environment(\.colorScheme) private var colorScheme
     @State private var measuredHeight: CGFloat
+    @State private var isReady = false
+    @State private var snapshotImage: NSImage?
 
     init(formula: String, fontSize: CGFloat) {
         self.formula = formula
         self.fontSize = fontSize
         let key = "\(formula)|\(fontSize)"
-        _measuredHeight = State(initialValue: KaTeXHeightCache.heights[key] ?? 52)
+        _measuredHeight = State(initialValue: KaTeXHeightCache.heights[key] ?? 44)
     }
 
     private static var katexDirectory: URL? {
@@ -544,32 +632,57 @@ private struct KaTeXMathBlockView: View {
         return nil
     }
 
+    private var cacheKey: String {
+        "\(formula)|\(fontSize)|\(colorScheme == .dark ? 1 : 0)"
+    }
+
     var body: some View {
+        let cached = snapshotImage ?? KaTeXImageCache.images[cacheKey]
         Group {
-            if let katexDir = Self.katexDirectory {
-                KaTeXWebView(
-                    formula: formula,
-                    fontSize: fontSize,
-                    isDark: colorScheme == .dark,
-                    katexDirectory: katexDir,
-                    measuredHeight: $measuredHeight
-                )
-                .frame(height: max(38, measuredHeight))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+            if let img = cached {
+                Image(nsImage: img)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(height: measuredHeight)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            } else if let katexDir = Self.katexDirectory {
+                ZStack {
+                    if !isReady {
+                        Text(MathFormatter.format(formula))
+                            .font(.system(size: fontSize, design: .serif))
+                            .foregroundStyle(TauTheme.Colors.primaryText.opacity(0.85))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 4)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
+
+                    KaTeXWebView(
+                        formula: formula,
+                        fontSize: fontSize,
+                        isDark: colorScheme == .dark,
+                        katexDirectory: katexDir,
+                        measuredHeight: $measuredHeight,
+                        isReady: $isReady,
+                        onSnapshot: { img in
+                            KaTeXImageCache.images[cacheKey] = img
+                            snapshotImage = img
+                        }
+                    )
+                    .opacity(isReady ? 1 : 0)
+                }
+                .frame(height: max(32, measuredHeight))
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     Text(MathFormatter.format(formula))
                         .font(.system(size: fontSize, design: .serif))
                         .foregroundStyle(TauTheme.Colors.primaryText)
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+                        .padding(.vertical, 6)
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
             }
         }
-        .background(TauTheme.Colors.subtleSurface.opacity(0.7))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .padding(.vertical, 4)
     }
 }
 
@@ -579,10 +692,13 @@ private struct KaTeXWebView: NSViewRepresentable {
     let isDark: Bool
     let katexDirectory: URL
     @Binding var measuredHeight: CGFloat
+    @Binding var isReady: Bool
+    var onSnapshot: ((NSImage) -> Void)? = nil
 
-    final class Coordinator: NSObject, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         var parent: KaTeXWebView
         var lastSignature: String = ""
+        var didSnapshot = false
 
         init(parent: KaTeXWebView) {
             self.parent = parent
@@ -595,9 +711,31 @@ private struct KaTeXWebView: NSViewRepresentable {
             let rounded = ceil(CGFloat(height))
             let cacheKey = "\(parent.formula)|\(parent.fontSize)"
             KaTeXHeightCache.heights[cacheKey] = rounded
-            if abs(parent.measuredHeight - rounded) > 1 {
-                DispatchQueue.main.async {
+            DispatchQueue.main.async {
+                if abs(self.parent.measuredHeight - rounded) > 1 {
                     self.parent.measuredHeight = rounded
+                }
+                if !self.parent.isReady {
+                    self.parent.isReady = true
+                }
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                if !self.parent.isReady {
+                    self.parent.isReady = true
+                }
+                guard !self.didSnapshot, webView.bounds.width > 10, webView.bounds.height > 10 else { return }
+                self.didSnapshot = true
+                let config = WKSnapshotConfiguration()
+                config.afterScreenUpdates = true
+                webView.takeSnapshot(with: config) { image, _ in
+                    if let image {
+                        DispatchQueue.main.async {
+                            self.parent.onSnapshot?(image)
+                        }
+                    }
                 }
             }
         }
@@ -611,6 +749,7 @@ private struct KaTeXWebView: NSViewRepresentable {
         let config = WKWebViewConfiguration()
         config.userContentController.add(context.coordinator, name: "katexHeight")
         let webView = NonScrollingWKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
         webView.allowsMagnification = false
         return webView
@@ -703,6 +842,10 @@ private enum MathFormatter {
         ("\\in", "∈"), ("\\notin", "∉"), ("\\subset", "⊂"), ("\\subseteq", "⊆"),
         ("\\cup", "∪"), ("\\cap", "∩"), ("\\emptyset", "∅"), ("\\forall", "∀"), ("\\exists", "∃"),
         ("\\cdots", "⋯"), ("\\ldots", "…"), ("\\dots", "…"), ("\\vdots", "⋮"), ("\\ddots", "⋱"),
+        ("\\ell", "ℓ"), ("\\hbar", "ℏ"), ("\\Re", "ℜ"), ("\\Im", "ℑ"), ("\\aleph", "ℵ"),
+        ("\\angle", "∠"), ("\\perp", "⊥"), ("\\parallel", "∥"), ("\\cong", "≅"), ("\\simeq", "≃"),
+        ("\\setminus", "∖"), ("\\otimes", "⊗"), ("\\oplus", "⊕"), ("\\circ", "∘"), ("\\star", "⋆"),
+        ("\\langle", "⟨"), ("\\rangle", "⟩"), ("\\lceil", "⌈"), ("\\rceil", "⌉"), ("\\lfloor", "⌊"), ("\\rfloor", "⌋"),
         ("\\quad", " "), ("\\qquad", "  "), ("\\,", " "), ("\\;", " "), ("\\!", ""), ("\\ ", " ")
     ]
 
@@ -725,30 +868,31 @@ private enum MathFormatter {
         "j": "ⱼ", "k": "ₖ", "n": "ₙ", "m": "ₘ", "p": "ₚ", "s": "ₛ", "t": "ₜ"
     ]
 
-    static func format(_ raw: String) -> String {
+    static func formatKeepingScripts(_ raw: String) -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        // Replace \mathbb{X}
         for (letter, symbol) in blackboard {
             s = s.replacingOccurrences(of: "\\mathbb{\(letter)}", with: symbol)
         }
-
-        // Unwrap \text{...}, \mathrm{...}, \mathbf{...}, \mathit{...}, \operatorname{...}
         for cmd in ["\\text{", "\\mathrm{", "\\mathbf{", "\\mathit{", "\\operatorname{"] {
             s = unwrapCommand(cmd, in: s)
         }
-
-        // Convert \frac{a}{b}, \dfrac{a}{b}, \tfrac{a}{b} -> (a)/(b)
         for cmd in ["\\frac", "\\dfrac", "\\tfrac"] {
             s = convertFractions(cmd, in: s)
         }
-
-        // Symbol replacements (sorted longest-first to avoid partial prefix match)
         for (latex, uni) in replacements.sorted(by: { $0.0.count > $1.0.count }) {
             if s.contains(latex) {
                 s = s.replacingOccurrences(of: latex, with: uni)
             }
         }
+        return s
+    }
+
+    static func extractBraceGroupPublic(in s: String, from start: String.Index) -> (String, String.Index)? {
+        extractBraceGroup(in: s, from: start)
+    }
+
+    static func format(_ raw: String) -> String {
+        var s = formatKeepingScripts(raw)
 
         // Convert ^{...} and _{...} to Unicode superscript/subscript when possible
         s = convertScripts(in: s)
@@ -898,6 +1042,154 @@ private enum MathFormatter {
             out.append(ch)
             i = input.index(after: i)
         }
+        return out
+    }
+}
+
+@MainActor
+private enum InlineMathRenderer {
+    static func render(_ raw: String, fontSize: CGFloat, weight: Font.Weight) -> AttributedString {
+        // 1. Extract $...$ and \(...\) math spans into placeholders so Markdown doesn't mangle `_` or `*` inside math
+        var mathSnippets: [String] = []
+        let tokenized = extractInlineMath(from: raw, into: &mathSnippets)
+
+        // 2. Parse Markdown on prose
+        var attr: AttributedString
+        if let parsed = try? AttributedString(
+            markdown: tokenized,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        ) {
+            attr = parsed
+        } else {
+            attr = AttributedString(tokenized)
+        }
+
+        // Style inline code pills (and convert obvious math inside backticks if it contains LaTeX commands like \ell)
+        for run in attr.runs {
+            if let intent = run.inlinePresentationIntent, intent.contains(.code) {
+                attr[run.range].font = .system(size: max(11.5, fontSize - 1), design: .monospaced)
+                attr[run.range].backgroundColor = Color.primary.opacity(0.06)
+            }
+        }
+
+        // 3. Splice rendered math AttributedStrings back into placeholders
+        for (idx, tex) in mathSnippets.enumerated() {
+            let token = "⟪TAU_MATH_\(idx)⟫"
+            while let range = attr.range(of: token) {
+                let mathAttr = formatMathAttributed(tex, fontSize: fontSize, weight: weight)
+                attr.replaceSubrange(range, with: mathAttr)
+            }
+        }
+
+        return attr
+    }
+
+    private static func extractInlineMath(from text: String, into snippets: inout [String]) -> String {
+        guard text.contains("$") || text.contains("\\(") else { return text }
+        var out = ""
+        var i = text.startIndex
+        var inBacktick = false
+
+        while i < text.endIndex {
+            let ch = text[i]
+            if ch == "`" {
+                inBacktick.toggle()
+                out.append(ch)
+                i = text.index(after: i)
+                continue
+            }
+            if !inBacktick {
+                // \( ... \)
+                if text[i...].hasPrefix("\\("),
+                   let closeRange = text.range(of: "\\)", range: text.index(i, offsetBy: 2)..<text.endIndex) {
+                    let inner = String(text[text.index(i, offsetBy: 2)..<closeRange.lowerBound])
+                    let idx = snippets.count
+                    snippets.append(inner)
+                    out += "⟪TAU_MATH_\(idx)⟫"
+                    i = closeRange.upperBound
+                    continue
+                }
+                // $ ... $
+                if ch == "$" {
+                    let next = text.index(after: i)
+                    if next < text.endIndex && text[next] == "$" {
+                        out.append("$")
+                        i = next
+                        continue
+                    }
+                    if let closeIdx = text[next...].firstIndex(of: "$") {
+                        let candidate = String(text[next..<closeIdx])
+                        let looksLikeCurrency = candidate.first?.isNumber == true
+                            && !candidate.contains("\\")
+                            && !candidate.contains("^")
+                            && !candidate.contains("_")
+                            && !candidate.contains("=")
+                            && candidate.contains(" ")
+                        if !candidate.isEmpty && !candidate.contains("\n") && !looksLikeCurrency {
+                            let idx = snippets.count
+                            snippets.append(candidate)
+                            out += "⟪TAU_MATH_\(idx)⟫"
+                            i = text.index(after: closeIdx)
+                            continue
+                        }
+                    }
+                }
+            }
+            out.append(ch)
+            i = text.index(after: i)
+        }
+        return out
+    }
+
+    /// Renders inline LaTeX with real typographic superscripts/subscripts via `baselineOffset` + smaller font.
+    private static func formatMathAttributed(_ raw: String, fontSize: CGFloat, weight: Font.Weight) -> AttributedString {
+        // First apply symbol/fraction/text replacements without flattening ^ and _
+        let pre = MathFormatter.formatKeepingScripts(raw)
+        var out = AttributedString()
+        let baseFont: Font = .system(size: fontSize, weight: weight, design: .serif)
+        let scriptFont: Font = .system(size: max(9.5, fontSize * 0.72), weight: weight, design: .serif)
+
+        var i = pre.startIndex
+        var buffer = ""
+
+        func flushBuffer() {
+            guard !buffer.isEmpty else { return }
+            var seg = AttributedString(buffer)
+            seg.font = baseFont
+            out.append(seg)
+            buffer.removeAll()
+        }
+
+        while i < pre.endIndex {
+            let ch = pre[i]
+            if ch == "^" || ch == "_" {
+                let isSuper = (ch == "^")
+                let next = pre.index(after: i)
+                if next < pre.endIndex {
+                    flushBuffer()
+                    let scriptContent: String
+                    let after: String.Index
+                    if pre[next] == "{", let (group, endIdx) = MathFormatter.extractBraceGroupPublic(in: pre, from: next) {
+                        scriptContent = group.replacingOccurrences(of: "{", with: "").replacingOccurrences(of: "}", with: "")
+                        after = endIdx
+                    } else {
+                        scriptContent = String(pre[next])
+                        after = pre.index(after: next)
+                    }
+                    var seg = AttributedString(scriptContent)
+                    seg.font = scriptFont
+                    seg.baselineOffset = isSuper ? (fontSize * 0.30) : (-fontSize * 0.22)
+                    out.append(seg)
+                    i = after
+                    continue
+                }
+            }
+            if ch != "{" && ch != "}" {
+                buffer.append(ch)
+            }
+            i = pre.index(after: i)
+        }
+        flushBuffer()
         return out
     }
 }

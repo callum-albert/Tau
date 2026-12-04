@@ -10,6 +10,7 @@ final class PiRuntimeManager {
     let runtimeDirectory: URL
     let agentDirectory: URL
     let defaultWorkspaceDirectory: URL
+    private var hasSyncedBundledExtensions = false
 
     private init() {
         let fm = FileManager.default
@@ -37,6 +38,8 @@ final class PiRuntimeManager {
 
     /// Installs or updates bundled built-in extensions (e.g. deepseek-balance) into `agentDirectory/extensions/`.
     private func syncBundledExtensions() {
+        guard !hasSyncedBundledExtensions else { return }
+        hasSyncedBundledExtensions = true
         guard let srcRoot = bundledExtensionsDirectory else { return }
         let fm = FileManager.default
         guard fm.fileExists(atPath: srcRoot.path),

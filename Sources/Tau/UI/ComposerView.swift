@@ -38,27 +38,82 @@ struct ComposerView: View {
                 WidgetStackView(widgets: store.aboveEditorWidgets)
             }
 
-            // Queued messages indicator
-            if !store.queuedSteering.isEmpty || !store.queuedFollowUp.isEmpty {
-                HStack(spacing: 8) {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.system(size: 11))
-                        .foregroundStyle(TauTheme.Colors.accent)
-                    Text("队列中: \(store.queuedSteering.count + store.queuedFollowUp.count) 条指令")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("清空并停止") {
-                        store.abortRun()
+            // Floating queued messages card above composer (Image-1 style)
+            if !store.queuedFollowUp.isEmpty || !store.queuedSteering.isEmpty {
+                VStack(spacing: 4) {
+                    ForEach(Array(store.queuedFollowUp.enumerated()), id: \.offset) { idx, item in
+                        HStack(spacing: 8) {
+                            Image(systemName: "text.bubble")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                            Text(item)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(TauTheme.Colors.primaryText)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer()
+                            Button {
+                                store.editQueuedItem(at: idx)
+                            } label: {
+                                Image(systemName: "square.and.pencil")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("编辑")
+
+                            Button {
+                                store.removeQueuedItem(at: idx)
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("删除")
+
+                            Button {
+                                store.sendQueuedItemImmediately(at: idx)
+                            } label: {
+                                Image(systemName: "arrow.up")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("立即插话发送")
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(TauTheme.Colors.subtleSurface)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(TauTheme.Colors.border, lineWidth: 1)
+                        )
                     }
-                    .font(.system(size: 11, weight: .medium))
-                    .buttonStyle(.plain)
-                    .foregroundStyle(TauTheme.Colors.danger)
+
+                    if !store.queuedSteering.isEmpty {
+                        HStack(spacing: 8) {
+                            Image(systemName: "bolt.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(TauTheme.Colors.accent)
+                            Text("插话发送中: \(store.queuedSteering.count) 条")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("停止并清空") {
+                                store.abortRun()
+                            }
+                            .font(.system(size: 11, weight: .medium))
+                            .buttonStyle(.plain)
+                            .foregroundStyle(TauTheme.Colors.danger)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(TauTheme.Colors.subtleSurface)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 5)
-                .background(TauTheme.Colors.subtleSurface)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
             }
 
             // Slash command autocomplete popover
@@ -175,10 +230,21 @@ struct ComposerView: View {
                 NativePromptTextView(
                     text: $store.composerText,
                     calculatedHeight: $textHeight,
-                    placeholder: "发消息或输入指令，/ 调用扩展命令",
+                    placeholder: store.state.isStreaming
+                        ? (store.queuedFollowUp.isEmpty ? "任务运行中，回车排队等待发送，Cmd+Enter 立即插话" : "再次回车立即发送排队消息，或继续输入...")
+                        : "发消息或输入指令，/ 调用扩展命令",
                     onSubmit: {
                         if canSend {
                             store.sendPrompt()
+                        } else if store.state.isStreaming && !store.queuedFollowUp.isEmpty {
+                            store.promoteQueuedFollowUpsToSteer()
+                        }
+                    },
+                    onSteerSubmit: {
+                        if canSend {
+                            store.sendPrompt(streamingBehavior: "steer")
+                        } else if store.state.isStreaming && !store.queuedFollowUp.isEmpty {
+                            store.promoteQueuedFollowUpsToSteer()
                         }
                     },
                     onPasteImage: { imageData, mimeType in
@@ -257,18 +323,9 @@ struct ComposerView: View {
             )
             .shadow(color: .black.opacity(0.05), radius: 10, y: 3)
 
-            // Fixed-height subtle bottom status / metrics bar (hidden on empty new session)
+            // Fixed-height subtle bottom status / extension bar (hidden on empty new session)
             if !store.messages.isEmpty {
                 HStack(spacing: 14) {
-                    if let usage = lastUsage, usage.totalTokens > 0 {
-                        Label("\(usage.totalTokens) tokens", systemImage: "gauge.with.dots.needle.33percent")
-                        if usage.cacheRead > 0 {
-                            Label("缓存 \(usage.cacheRead)", systemImage: "cylinder.split.1x2")
-                        }
-                        if usage.totalCost > 0 && store.statusEntries["deepseek-balance"] == nil {
-                            Label(String(format: "$%.4f", usage.totalCost), systemImage: "creditcard")
-                        }
-                    }
                     ForEach(store.statusEntries.keys.sorted(), id: \.self) { key in
                         if let val = store.statusEntries[key] {
                             if key == "deepseek-balance" {
@@ -285,7 +342,7 @@ struct ComposerView: View {
                 .lineLimit(1)
                 .frame(height: 16)
                 .frame(maxWidth: .infinity, alignment: .center)
-                .opacity((!store.statusEntries.isEmpty || lastUsage != nil) ? 1 : 0)
+                .opacity(!store.statusEntries.isEmpty ? 1 : 0)
             }
 
             // Extension below-editor widgets
@@ -294,10 +351,6 @@ struct ComposerView: View {
             }
         }
         .frame(maxWidth: maxWidth)
-    }
-
-    private var lastUsage: PiUsage? {
-        store.messages.last(where: { $0.role == .assistant && $0.usage != nil })?.usage
     }
 
     private func pickFilesOrImages() {
@@ -475,6 +528,7 @@ struct NativePromptTextView: NSViewRepresentable {
     @Binding var calculatedHeight: CGFloat
     var placeholder: String
     var onSubmit: () -> Void
+    var onSteerSubmit: (() -> Void)? = nil
     var onPasteImage: (Data, String) -> Void
     var onDropURLs: ([URL]) -> Void
 
@@ -492,15 +546,20 @@ struct NativePromptTextView: NSViewRepresentable {
         let textView = TauPromptNSTextView()
         textView.delegate = context.coordinator
         textView.onSubmit = onSubmit
+        textView.onSteerSubmit = onSteerSubmit
         textView.onPasteImage = onPasteImage
         textView.onDropURLs = onDropURLs
         textView.placeholderText = placeholder
+        textView.isEditable = true
+        textView.isSelectable = true
         textView.isRichText = false
         textView.allowsUndo = true
         textView.font = .systemFont(ofSize: 13.5)
         textView.textColor = .labelColor
         textView.backgroundColor = .clear
         textView.drawsBackground = false
+        textView.minSize = NSSize(width: 0, height: 24)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
@@ -530,7 +589,12 @@ struct NativePromptTextView: NSViewRepresentable {
                 }
             }
         }
+        if textView.placeholderText != placeholder {
+            textView.placeholderText = placeholder
+            textView.needsDisplay = true
+        }
         textView.onSubmit = onSubmit
+        textView.onSteerSubmit = onSteerSubmit
         textView.onPasteImage = onPasteImage
         textView.onDropURLs = onDropURLs
     }
@@ -562,6 +626,7 @@ struct NativePromptTextView: NSViewRepresentable {
 
 private final class TauPromptNSTextView: NSTextView {
     var onSubmit: (() -> Void)?
+    var onSteerSubmit: (() -> Void)?
     var onPasteImage: ((Data, String) -> Void)?
     var onDropURLs: (([URL]) -> Void)?
     var placeholderText: String = ""
@@ -609,13 +674,16 @@ private final class TauPromptNSTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if (event.keyCode == 36 || event.keyCode == 76),
-           !event.modifierFlags.contains(.shift),
-           !event.modifierFlags.contains(.option),
-           !event.modifierFlags.contains(.command),
-           !hasMarkedText() {
-            onSubmit?()
-            return
+        if (event.keyCode == 36 || event.keyCode == 76), !hasMarkedText() {
+            if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.control) {
+                onSteerSubmit?()
+                return
+            }
+            if !event.modifierFlags.contains(.shift),
+               !event.modifierFlags.contains(.option) {
+                onSubmit?()
+                return
+            }
         }
         super.keyDown(with: event)
     }
