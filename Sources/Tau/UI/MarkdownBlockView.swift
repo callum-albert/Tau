@@ -10,7 +10,7 @@ struct MarkdownBlockView: View {
     var fontSize: CGFloat = 14
 
     private var blocks: [MDBlock] {
-        MDBlock.parse(text)
+        MDBlockCache.blocks(for: text)
     }
 
     var body: some View {
@@ -173,6 +173,7 @@ private struct MarkdownTableView: View {
                     .stroke(TauTheme.Colors.border, lineWidth: 1)
             )
         }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
     }
 }
 
@@ -221,6 +222,7 @@ private struct CodeBlockCard: View {
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         }
         .background(TauTheme.Colors.cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -478,13 +480,61 @@ private struct MDBlock: Identifiable {
     }
 }
 
+// MARK: - Block Parse & KaTeX Height Caches
+
+@MainActor
+private enum MDBlockCache {
+    private static let cache: NSCache<NSString, Box> = {
+        let c = NSCache<NSString, Box>()
+        c.countLimit = 256
+        return c
+    }()
+
+    private final class Box: NSObject {
+        let blocks: [MDBlock]
+        init(_ blocks: [MDBlock]) { self.blocks = blocks }
+    }
+
+    static func blocks(for text: String) -> [MDBlock] {
+        let key = text as NSString
+        if let hit = cache.object(forKey: key) {
+            return hit.blocks
+        }
+        let parsed = MDBlock.parse(text)
+        cache.setObject(Box(parsed), forKey: key)
+        return parsed
+    }
+}
+
+@MainActor
+private enum KaTeXHeightCache {
+    static var heights: [String: CGFloat] = [:]
+}
+
+private final class NonScrollingWKWebView: WKWebView {
+    override func scrollWheel(with event: NSEvent) {
+        if abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) {
+            nextResponder?.scrollWheel(with: event)
+        } else {
+            super.scrollWheel(with: event)
+        }
+    }
+}
+
 // MARK: - KaTeX Block Math View + Inline LaTeX Formatter
 
 private struct KaTeXMathBlockView: View {
     let formula: String
     let fontSize: CGFloat
     @Environment(\.colorScheme) private var colorScheme
-    @State private var measuredHeight: CGFloat = 52
+    @State private var measuredHeight: CGFloat
+
+    init(formula: String, fontSize: CGFloat) {
+        self.formula = formula
+        self.fontSize = fontSize
+        let key = "\(formula)|\(fontSize)"
+        _measuredHeight = State(initialValue: KaTeXHeightCache.heights[key] ?? 52)
+    }
 
     private static var katexDirectory: URL? {
         if let res = Bundle.main.resourceURL?.appendingPathComponent("katex", isDirectory: true),
@@ -543,6 +593,8 @@ private struct KaTeXWebView: NSViewRepresentable {
                   let height = message.body as? Double,
                   height > 10 else { return }
             let rounded = ceil(CGFloat(height))
+            let cacheKey = "\(parent.formula)|\(parent.fontSize)"
+            KaTeXHeightCache.heights[cacheKey] = rounded
             if abs(parent.measuredHeight - rounded) > 1 {
                 DispatchQueue.main.async {
                     self.parent.measuredHeight = rounded
@@ -558,8 +610,9 @@ private struct KaTeXWebView: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.userContentController.add(context.coordinator, name: "katexHeight")
-        let webView = WKWebView(frame: .zero, configuration: config)
+        let webView = NonScrollingWKWebView(frame: .zero, configuration: config)
         webView.setValue(false, forKey: "drawsBackground")
+        webView.allowsMagnification = false
         return webView
     }
 

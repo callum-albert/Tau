@@ -8,7 +8,8 @@ struct MessageListView: View {
     var fontSize: CGFloat = 14
     var maxWidth: CGFloat = TauTheme.Layout.messageMaxWidth
 
-    @State private var userScrolledUp = false
+    @State private var isNearBottom = true
+    @State private var lastAutoScrollTime: Date = .distantPast
 
     private var displayEntries: [DisplayEntry] {
         DisplayEntry.group(messages: messages, globalStreaming: isStreaming)
@@ -43,6 +44,8 @@ struct MessageListView: View {
                     Color.clear
                         .frame(height: 16)
                         .id("bottom-anchor")
+                        .onAppear { isNearBottom = true }
+                        .onDisappear { isNearBottom = false }
                 }
                 .frame(maxWidth: maxWidth, alignment: .leading)
                 .padding(.horizontal, 28)
@@ -63,18 +66,23 @@ struct MessageListView: View {
                 .allowsHitTesting(false)
             }
             .onChange(of: messages.count) { _, _ in
+                isNearBottom = true
                 withAnimation(.easeOut(duration: 0.18)) {
                     proxy.scrollTo("bottom-anchor", anchor: .bottom)
                 }
             }
             .onChange(of: messages.last?.blocks.count) { _, _ in
-                if isStreaming {
+                if isStreaming && isNearBottom {
                     proxy.scrollTo("bottom-anchor", anchor: .bottom)
                 }
             }
             .onChange(of: lastMessageContentSignature) { _, _ in
-                if isStreaming {
-                    proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                if isStreaming && isNearBottom {
+                    let now = Date()
+                    if now.timeIntervalSince(lastAutoScrollTime) >= 0.12 {
+                        lastAutoScrollTime = now
+                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                    }
                 }
             }
         }

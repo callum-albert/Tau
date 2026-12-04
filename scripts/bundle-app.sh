@@ -118,8 +118,18 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-echo "==> Ad-hoc signing Tau.app..."
-codesign --force --deep --sign - "$APP_DIR"
+SIGN_IDENTITY="${TAU_SIGN_IDENTITY:-}"
+if [[ -z "$SIGN_IDENTITY" ]] && security find-identity -v -p codesigning 2>/dev/null | grep -q '"Antigrav Local Dev"'; then
+  SIGN_IDENTITY="Antigrav Local Dev"
+fi
+
+if [[ -n "$SIGN_IDENTITY" ]]; then
+  echo "==> Signing Tau.app with identity '$SIGN_IDENTITY' (preserves macOS TCC folder permissions across updates)..."
+  codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_DIR"
+else
+  echo "==> Ad-hoc signing Tau.app..."
+  codesign --force --deep --sign - "$APP_DIR"
+fi
 
 echo "==> Creating release DMG ($OUT_DMG)..."
 DMG_STAGING="$CACHE_DIR/dmg-staging"

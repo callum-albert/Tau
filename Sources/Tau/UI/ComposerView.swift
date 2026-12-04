@@ -257,34 +257,36 @@ struct ComposerView: View {
             )
             .shadow(color: .black.opacity(0.05), radius: 10, y: 3)
 
-            // Fixed-height subtle bottom status / metrics bar (prevents vertical jitter)
-            HStack(spacing: 14) {
-                if let usage = lastUsage, usage.totalTokens > 0 {
-                    Label("\(usage.totalTokens) tokens", systemImage: "gauge.with.dots.needle.33percent")
-                    if usage.cacheRead > 0 {
-                        Label("缓存 \(usage.cacheRead)", systemImage: "cylinder.split.1x2")
+            // Fixed-height subtle bottom status / metrics bar (hidden on empty new session)
+            if !store.messages.isEmpty {
+                HStack(spacing: 14) {
+                    if let usage = lastUsage, usage.totalTokens > 0 {
+                        Label("\(usage.totalTokens) tokens", systemImage: "gauge.with.dots.needle.33percent")
+                        if usage.cacheRead > 0 {
+                            Label("缓存 \(usage.cacheRead)", systemImage: "cylinder.split.1x2")
+                        }
+                        if usage.totalCost > 0 && store.statusEntries["deepseek-balance"] == nil {
+                            Label(String(format: "$%.4f", usage.totalCost), systemImage: "creditcard")
+                        }
                     }
-                    if usage.totalCost > 0 && store.statusEntries["deepseek-balance"] == nil {
-                        Label(String(format: "$%.4f", usage.totalCost), systemImage: "creditcard")
-                    }
-                }
-                ForEach(store.statusEntries.keys.sorted(), id: \.self) { key in
-                    if let val = store.statusEntries[key] {
-                        if key == "deepseek-balance" {
-                            Label(val, systemImage: "yensign.circle")
-                                .monospacedDigit()
-                        } else {
-                            Text(val)
+                    ForEach(store.statusEntries.keys.sorted(), id: \.self) { key in
+                        if let val = store.statusEntries[key] {
+                            if key == "deepseek-balance" {
+                                Label(val, systemImage: "yensign.circle")
+                                    .monospacedDigit()
+                            } else {
+                                Text(val)
+                            }
                         }
                     }
                 }
+                .font(.system(size: 11))
+                .foregroundStyle(TauTheme.Colors.tertiaryText)
+                .lineLimit(1)
+                .frame(height: 16)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .opacity((!store.statusEntries.isEmpty || lastUsage != nil) ? 1 : 0)
             }
-            .font(.system(size: 11))
-            .foregroundStyle(TauTheme.Colors.tertiaryText)
-            .lineLimit(1)
-            .frame(height: 16)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .opacity((!store.statusEntries.isEmpty || lastUsage != nil) ? 1 : 0)
 
             // Extension below-editor widgets
             if !store.belowEditorWidgets.isEmpty {
